@@ -21,6 +21,11 @@ type CoordinatorConfig struct {
 	Redactor  EvidenceRedactor
 	Now       func() time.Time
 	OpTimeout time.Duration
+	// OpenEgress resolves authorization for this attempt and returns its socket.
+	// An empty path permits only a network-disabled attempt. CloseEgress is
+	// idempotent and only closes the socket belonging to the supplied attempt.
+	OpenEgress  func(context.Context, OwnershipBinding) (string, error)
+	CloseEgress func(context.Context, OwnershipBinding) error
 }
 
 // Coordinator owns fail-closed attempt lifecycle ordering and reconciliation.
@@ -56,12 +61,15 @@ func NewCoordinator(cfg CoordinatorConfig) (*Coordinator, error) {
 	if cfg.Executor == nil || cfg.Store == nil || cfg.Evidence == nil || cfg.Redactor == nil || cfg.Now == nil || cfg.OpTimeout <= 0 {
 		return nil, fmt.Errorf("%w: executor, store, evidence, redactor, clock, and positive op timeout are required", ErrInvalidDependency)
 	}
+	if (cfg.OpenEgress == nil) != (cfg.CloseEgress == nil) {
+		return nil, fmt.Errorf("%w: egress open and close must be configured together", ErrInvalidDependency)
+	}
 	return &Coordinator{cfg: cfg}, nil
 }
 
 // Launch validates policy and ownership, persists intent, creates, inspects,
 // starts, and verifies running state within the composed attempt wall budget.
-func (c *Coordinator) Launch(ctx context.Context, req LaunchRequest) (Outcome, error) {
+func (c *Coordinator) Launch(ctx context.Context, req LaunchRequest) (out Outcome, retErr error) {
 	if c == nil || ctx == nil {
 		return Outcome{Kind: OutcomeNoLaunch}, fmt.Errorf("%w: %w", ErrNoLaunchRefused, ErrInvalidDependency)
 	}
@@ -112,6 +120,27 @@ func (c *Coordinator) Launch(ctx context.Context, req LaunchRequest) (Outcome, e
 	if !swapped {
 		return Outcome{Kind: OutcomeDenied}, ErrConcurrentMutation
 	}
+	var egress *EgressBinding
+	launched := false
+	if c.cfg.OpenEgress != nil {
+		defer func() {
+			if !launched {
+				if cerr := c.closeEgress(context.WithoutCancel(ctx), req.Ownership); cerr != nil {
+					out = Outcome{Kind: OutcomeUnknown, Record: stripTerminalProof(out.Record)}
+					retErr = errors.Join(retErr, wrapSafe(ErrCleanupUnverified, nil, cerr, "egress_close_failed"))
+				}
+			}
+		}()
+		egressCtx, cancelEgress := c.boundedCtx(ctx, attemptDeadline)
+		path, egressErr := c.cfg.OpenEgress(egressCtx, req.Ownership)
+		cancelEgress()
+		if egressErr != nil {
+			return c.failCreateNotDispatched(ctx, rec, egressErr)
+		}
+		if path != "" {
+			egress = &EgressBinding{Required: true, JobID: req.Ownership.JobID, AttemptID: req.Ownership.AttemptID, SocketPath: path}
+		}
+	}
 
 	if provisioner, ok := c.cfg.Executor.(attemptAnchorProvisioner); ok {
 		anchorCtx, cancelAnchor := c.boundedCtx(ctx, attemptDeadline)
@@ -152,6 +181,7 @@ func (c *Coordinator) Launch(ctx context.Context, req LaunchRequest) (Outcome, e
 		Ownership:           req.Ownership,
 		Policy:              clonePolicy(policy),
 		AnchorInvocationRef: rec.AnchorInvocationRef,
+		Egress:              egress,
 	})
 	cancelCreate()
 	if err != nil {
@@ -216,6 +246,7 @@ func (c *Coordinator) Launch(ctx context.Context, req LaunchRequest) (Outcome, e
 		Ownership:           rec.Ownership,
 		InstanceID:          rec.InstanceID,
 		AnchorInvocationRef: rec.AnchorInvocationRef,
+		Egress:              egress,
 	})
 	cancelStart()
 	if err != nil {
@@ -246,7 +277,17 @@ func (c *Coordinator) Launch(ctx context.Context, req LaunchRequest) (Outcome, e
 	if err != nil {
 		return Outcome{Kind: OutcomeUnknown, Record: rec}, fmt.Errorf("%w: %w", ErrUnknownState, err)
 	}
+	launched = true
 	return Outcome{Kind: OutcomeRunning, Record: rec}, nil
+}
+
+func (c *Coordinator) closeEgress(ctx context.Context, own OwnershipBinding) error {
+	if c.cfg.CloseEgress == nil {
+		return nil
+	}
+	closeCtx, cancel := c.opCtx(ctx)
+	defer cancel()
+	return c.cfg.CloseEgress(closeCtx, own)
 }
 
 type priorOpContext struct {
@@ -336,6 +377,11 @@ func (c *Coordinator) Reconcile(ctx context.Context, req ReconcileRequest) (Outc
 	}
 	if rec.Ownership != req.Ownership {
 		return Outcome{Kind: OutcomeDenied, Record: rec}, ErrIdentityMismatch
+	}
+	if req.CloseEgress {
+		if err := c.closeEgress(ctx, rec.Ownership); err != nil {
+			return Outcome{Kind: OutcomeUnknown, Record: stripTerminalProof(rec)}, wrapSafe(ErrCleanupUnverified, nil, err, "egress_close_failed")
+		}
 	}
 	if rec.State == StateNoLaunch {
 		if hasValidNoLaunchProof(rec) {
@@ -577,6 +623,12 @@ func (c *Coordinator) StopAndCleanup(ctx context.Context, req StopRequest) (Outc
 	if wallTimeout && (!req.TimeoutDeadline.Equal(rec.Deadline) || c.cfg.Now().Before(rec.Deadline)) {
 		return Outcome{Kind: OutcomeDenied, Record: rec}, fmt.Errorf("%w: timeout request does not match expired attempt deadline", ErrStaleState)
 	}
+	if req.InstanceID != "" && req.InstanceID != rec.InstanceID {
+		return Outcome{Kind: OutcomeDenied, Record: rec}, ErrIdentityMismatch
+	}
+	if err := c.closeEgress(ctx, rec.Ownership); err != nil {
+		return Outcome{Kind: OutcomeUnknown, Record: stripTerminalProof(rec)}, wrapSafe(ErrCleanupUnverified, nil, err, "egress_close_failed")
+	}
 	if rec.State == StateNoLaunch {
 		if hasValidNoLaunchProof(rec) {
 			return Outcome{Kind: OutcomeNoLaunch, Record: rec}, nil
@@ -606,10 +658,6 @@ func (c *Coordinator) StopAndCleanup(ctx context.Context, req StopRequest) (Outc
 	if !isNonEmptyToken(rec.InstanceID) {
 		return Outcome{Kind: OutcomeUnknown, Record: rec}, fmt.Errorf("%w: owned instance id unknown; reconcile first", ErrUnknownState)
 	}
-	if req.InstanceID != "" && req.InstanceID != rec.InstanceID {
-		return Outcome{Kind: OutcomeDenied, Record: rec}, ErrIdentityMismatch
-	}
-
 	// Cleanup uses its own bounded budget so an attempt whose launch wall
 	// deadline already expired can still be terminated and cleaned up safely.
 	cleanupBudget := c.cfg.OpTimeout
@@ -933,6 +981,9 @@ func (c *Coordinator) RecoverProtective(ctx context.Context, req StopRequest) (O
 	}
 	if rec.Ownership != req.Ownership {
 		return Outcome{Kind: OutcomeDenied, Record: rec}, ErrIdentityMismatch
+	}
+	if err := c.closeEgress(ctx, rec.Ownership); err != nil {
+		return Outcome{Kind: OutcomeUnknown, Record: stripTerminalProof(rec)}, wrapSafe(ErrCleanupUnverified, nil, err, "egress_close_failed")
 	}
 	cleanupBudget := c.cfg.OpTimeout
 	if rec.DesiredPolicy.Limits.WallDeadline > 0 && rec.DesiredPolicy.Limits.WallDeadline < cleanupBudget {

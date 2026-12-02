@@ -78,7 +78,7 @@ func approvedLow(t testing.TB) approval.Approval {
 	if !ok {
 		t.Fatal("no default terms for a low-impact operation")
 	}
-	a, err := requested(t, op).Approve(human(t), terms, t0)
+	a, err := requested(t, op).Approve(human(t), terms, t0, approval.Ceilings{MaxUses: 5, MaxLifetime: 24 * time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func approvedIntrusive(t testing.TB) approval.Approval {
 		t.Fatal("no default terms for an intrusive operation")
 	}
 	terms.ReauthGrantID = "grant-1"
-	a, err := requested(t, op).Approve(human(t), terms, t0)
+	a, err := requested(t, op).Approve(human(t), terms, t0, approval.Ceilings{MaxUses: 5, MaxLifetime: 24 * time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}

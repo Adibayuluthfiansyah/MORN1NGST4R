@@ -207,7 +207,7 @@ func TestM2Acceptance(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := pending.Approve(who, terms, t0); !errors.Is(err, approval.ErrActorNotHuman) {
+			if _, err := pending.Approve(who, terms, t0, approval.Ceilings{MaxUses: 5, MaxLifetime: 24 * time.Hour}); !errors.Is(err, approval.ErrActorNotHuman) {
 				t.Errorf("%s approved: %v", name, err)
 			}
 			if _, err := pending.Reject(who, t0); !errors.Is(err, approval.ErrActorNotHuman) {

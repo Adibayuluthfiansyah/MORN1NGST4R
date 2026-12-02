@@ -16,6 +16,30 @@ type Terms struct {
 	ReauthGrantID string
 }
 
+// Ceilings are the upper bounds on approval uses and lifetime supplied by the
+// policy store (M16, TD-M2-02). A zero ceiling fails closed.
+type Ceilings struct {
+	MaxUses     int
+	MaxLifetime time.Duration
+}
+
+// ValidateCeilings enforces that t stays within the policy store ceilings c at
+// time now (TD-M2-02). Zero or invalid ceilings fail closed with ErrBadTerms.
+func (t Terms) ValidateCeilings(c Ceilings, now time.Time) error {
+	if c.MaxUses < 1 || c.MaxLifetime <= 0 {
+		return ErrBadTerms
+	}
+	if t.MaxUses < 1 || t.MaxUses > c.MaxUses {
+		return ErrBadTerms
+	}
+	n := now.Round(0)
+	exp := t.ExpiresAt.Round(0)
+	if !exp.After(n) || exp.After(n.Add(c.MaxLifetime)) {
+		return ErrBadTerms
+	}
+	return nil
+}
+
 // DefaultTerms returns the starting values of S1.6 item 6 and D-45. They are
 // starting values and not constants. A change of them is a policy change owned
 // by the policy store (M16). Intrusive: 1 use, 1 attempt, 15 minutes.

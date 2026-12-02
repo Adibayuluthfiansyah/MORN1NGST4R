@@ -127,9 +127,9 @@ func Request(id string, op operation.Operation, by actor.Actor, b Binding, now t
 // Approve records the human decision with its terms. Terms must keep the
 // invariants of the schema: an expiry in the future, at least one use, one to
 // three attempts, and for an intrusive operation exactly one use, one attempt
-// and a re-authentication grant. Lifetime caps are policy values owned by the
-// policy store and are not judged here.
-func (a Approval) Approve(by actor.Actor, t Terms, now time.Time) (Approval, error) {
+// and a re-authentication grant. The caller supplies the current policy-store
+// ceilings for the operation's risk class.
+func (a Approval) Approve(by actor.Actor, t Terms, now time.Time, ceilings Ceilings) (Approval, error) {
 	if !by.IsHuman() {
 		return Approval{}, ErrActorNotHuman
 	}
@@ -140,6 +140,9 @@ func (a Approval) Approve(by actor.Actor, t Terms, now time.Time) (Approval, err
 		return Approval{}, ErrInvalid
 	}
 	if err := t.validate(a.op.Class(), now); err != nil {
+		return Approval{}, err
+	}
+	if err := t.ValidateCeilings(ceilings, now); err != nil {
 		return Approval{}, err
 	}
 	a.status = StatusApproved

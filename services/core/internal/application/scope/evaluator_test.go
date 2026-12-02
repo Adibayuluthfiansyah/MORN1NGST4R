@@ -120,8 +120,9 @@ func approved(t *testing.T, o operation.Operation, b approval.Binding) approval.
 	if err != nil {
 		t.Fatal(err)
 	}
-	terms, _ := approval.DefaultTerms(o.Class(), now)
-	if a, err = a.Approve(human, terms, now.Add(-time.Minute)); err != nil {
+	approvedAt := now.Add(-time.Minute)
+	terms, _ := approval.DefaultTerms(o.Class(), approvedAt)
+	if a, err = a.Approve(human, terms, approvedAt, approval.Ceilings{MaxUses: 5, MaxLifetime: 24 * time.Hour}); err != nil {
 		t.Fatal(err)
 	}
 	return a

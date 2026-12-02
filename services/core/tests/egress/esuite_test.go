@@ -535,3 +535,103 @@ func TestRealDialCheckedControlContextEnforcesPolicyOnHTTPAndConnect(t *testing.
 		}
 	}
 }
+
+// TestTwoActiveJobsIsolatedSocketsRevokingOnePreservesOther proves two
+// concurrent jobs get distinct private Unix sockets and revoking job A tears
+// down job A immediately without disturbing job B's active CONNECT tunnel.
+func TestTwoActiveJobsIsolatedSocketsRevokingOnePreservesOther(t *testing.T) {
+	echoLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer echoLn.Close()
+	go func() {
+		for {
+			c, err := echoLn.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				_, _ = io.Copy(conn, conn)
+			}(c)
+		}
+	}()
+
+	pub := netip.MustParseAddr("93.184.216.34")
+	policy := addresspolicy.New(addresspolicy.Config{
+		OwnEndpoints:  staticOwn{snap: outbound.OwnEndpointSnapshot{Complete: true}},
+		LabAuthorizer: unavailable.LabAuthorizer{},
+		LocalInterfaceAddrs: func() ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+		},
+	})
+	mgr := egressproxy.NewManager()
+	rtDir := shortTempDir(t)
+	startJob := func(jobID string) outbound.JobEgressHandle {
+		h, err := mgr.StartJobProxy(context.Background(), egressproxy.JobProxySpec{
+			JobID: jobID, AttemptID: "att-1", ProgramID: "p1", AssessmentID: "a1",
+			RuntimeDir: rtDir, Policy: policy, Scope: allowAllScope{},
+			Resolver: mapResolver{"allowed.test": {pub}},
+			DialAddr: func(ctx context.Context, network string, _ netip.AddrPort) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, network, echoLn.Addr().String())
+			},
+		})
+		if err != nil {
+			t.Fatalf("StartJobProxy(%s): %v", jobID, err)
+		}
+		return h
+	}
+	hA := startJob("job-A")
+	defer hA.Close()
+	hB := startJob("job-B")
+	defer hB.Close()
+	if hA.SocketPath() == hB.SocketPath() {
+		t.Fatalf("two jobs shared socket path %q", hA.SocketPath())
+	}
+
+	openTunnel := func(sock string) (net.Conn, *bufio.Reader) {
+		c, err := net.DialTimeout("unix", sock, 2*time.Second)
+		if err != nil {
+			t.Fatalf("dial %s: %v", sock, err)
+		}
+		_, _ = io.WriteString(c, "CONNECT allowed.test:443 HTTP/1.1\r\nHost: allowed.test:443\r\n\r\n")
+		br := bufio.NewReader(c)
+		line, err := br.ReadString('\n')
+		if err != nil || !strings.HasPrefix(line, "HTTP/1.1 200 ") {
+			t.Fatalf("CONNECT = %q (err=%v), want 200", line, err)
+		}
+		for {
+			h, err := br.ReadString('\n')
+			if err != nil || h == "\r\n" {
+				break
+			}
+		}
+		return c, br
+	}
+
+	cA, brA := openTunnel(hA.SocketPath())
+	defer cA.Close()
+	cB, brB := openTunnel(hB.SocketPath())
+	defer cB.Close()
+
+	// Revoke job A -> job A's tunnel closes immediately.
+	if err := mgr.Revoke("job-A", "stop_A"); err != nil {
+		t.Fatalf("Revoke(job-A): %v", err)
+	}
+	_ = cA.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := brA.Read(make([]byte, 1)); err == nil {
+		t.Fatalf("expected job-A tunnel to close after Revoke(job-A)")
+	}
+
+	// Job B's active tunnel must remain completely intact and functional!
+	_ = cB.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := io.WriteString(cB, "still-alive"); err != nil {
+		t.Fatalf("write job-B tunnel after job-A revoke: %v", err)
+	}
+	got := make([]byte, len("still-alive"))
+	if _, err := io.ReadFull(brB, got); err != nil || string(got) != "still-alive" {
+		t.Fatalf("job-B tunnel echo = %q (err=%v), want still-alive", string(got), err)
+	}
+}

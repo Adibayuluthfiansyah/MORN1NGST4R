@@ -149,7 +149,7 @@ func TestStoredTimesCarryNoMonotonicReading(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err = a.Approve(human(t), terms, now)
+	a, err = a.Approve(human(t), terms, now, approval.Ceilings{MaxUses: 5, MaxLifetime: 24 * time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}

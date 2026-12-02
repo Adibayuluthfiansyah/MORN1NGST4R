@@ -25,8 +25,9 @@ type Target struct {
 
 // Decision is the result of an evaluation.
 type Decision struct {
-	Allowed bool
-	Reason  string
+	Allowed       bool
+	Reason        string
+	MatchedRuleID string
 }
 
 func deny(reason string) Decision { return Decision{Allowed: false, Reason: reason} }
@@ -107,17 +108,21 @@ func (rs RuleSet) Evaluate(t Target) Decision {
 		}
 	}
 	included := false
+	matchedIncludeID := ""
 	for _, r := range rs {
 		if !r.matches(t) {
 			continue
 		}
 		if r.exclude {
-			return deny(ReasonExcluded)
+			return Decision{Allowed: false, Reason: ReasonExcluded, MatchedRuleID: r.id}
 		}
-		included = true
+		if !included {
+			included = true
+			matchedIncludeID = r.id
+		}
 	}
 	if included {
-		return Decision{Allowed: true, Reason: ReasonInScope}
+		return Decision{Allowed: true, Reason: ReasonInScope, MatchedRuleID: matchedIncludeID}
 	}
 	return deny(ReasonNoMatchingRule)
 }

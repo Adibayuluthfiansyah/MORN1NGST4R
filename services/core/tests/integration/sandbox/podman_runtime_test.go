@@ -1253,6 +1253,118 @@ func TestRuntimePodmanGSandboxAndGRevoke(t *testing.T) {
 		}
 		t.Log("fresh executor kept Remove unresolved; exact acknowledgement completed cleanup")
 	})
+
+	t.Run("Real_Podman_post_restart_keeps_unbound_Stop_unresolved_and_settles_with_proof", func(t *testing.T) {
+		jobID := seedRuntimeJob(t, job.RetryNone, 1)
+		claim, err := worker.ClaimNext(t.Context())
+		if err != nil || claim == nil || claim.Job.ID != jobID {
+			t.Fatalf("ClaimNext = (%+v, %v)", claim, err)
+		}
+		launched, err := worker.Launch(t.Context(), claim)
+		if err != nil {
+			t.Fatalf("Launch: %v", err)
+		}
+		attemptID := launched.Attempt.ID
+		jRec, _, _ := journalPG.GetContainerJournal(t.Context(), attemptID)
+
+		own := containerexecutor.OwnershipBinding{
+			JobID: jobID, AttemptID: attemptID, Epoch: jRec.ClaimEpoch,
+			OperationDigest: hex.EncodeToString(jRec.OperationDigest[:]),
+			BackendID:       jRec.BackendKey, BackendGeneration: jRec.BackendGeneration,
+		}
+		dropCoord, err := containerexecutor.NewCoordinator(containerexecutor.CoordinatorConfig{
+			Executor: dropStopReplyExecutor{Executor: podExec},
+			Store:    durableStore, Evidence: durableEvSink,
+			Redactor: runtimeSimpleRedactor{}, Now: time.Now, OpTimeout: 10 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sOut, sErr := dropCoord.StopAndCleanup(t.Context(), containerexecutor.StopRequest{
+			OperationID: "op-stop-drop", Ownership: own, InstanceID: jRec.InstanceRef,
+		}); sErr == nil || sOut.Kind != containerexecutor.OutcomeUnknown || sOut.Record.TerminalProof {
+			t.Fatalf("StopAndCleanup with dropped Stop reply = (%+v, %v), want OutcomeUnknown", sOut, sErr)
+		}
+		lostRec, ok, err := durableStore.Get(t.Context(), attemptID)
+		if err != nil || !ok || lostRec.State != containerexecutor.StateUnknown || lostRec.LastIntent != containerexecutor.IntentStop {
+			t.Fatalf("journal after lost Stop = (%+v, %v, %v), want UNKNOWN(STOP)", lostRec, ok, err)
+		}
+
+		// Fresh executor (post-restart on stock Podman, no StopProbe) must keep Stop
+		// unresolved on BOTH Reconcile and RecoverProtective (zero blind second Stop).
+		freshExec, err := podmanexecutor.New(execCfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		freshCoord, err := containerexecutor.NewCoordinator(containerexecutor.CoordinatorConfig{
+			Executor: freshExec, Store: durableStore, Evidence: durableEvSink,
+			Redactor: runtimeSimpleRedactor{}, Now: time.Now, OpTimeout: 10 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rOut, rErr := freshCoord.Reconcile(t.Context(), containerexecutor.ReconcileRequest{Ownership: own}); rErr == nil || rOut.Kind != containerexecutor.OutcomeUnknown || rOut.Record.TerminalProof {
+			t.Fatalf("fresh Reconcile on lost Stop = (%+v, %v), want OutcomeUnknown", rOut, rErr)
+		}
+		if pOut, pErr := freshCoord.RecoverProtective(t.Context(), containerexecutor.StopRequest{
+			OperationID: "op-stop-reaper", Ownership: own, InstanceID: jRec.InstanceRef,
+		}); pErr == nil || pOut.Kind != containerexecutor.OutcomeUnknown || pOut.Record.TerminalProof {
+			t.Fatalf("fresh RecoverProtective on lost Stop = (%+v, %v), want OutcomeUnknown", pOut, pErr)
+		}
+
+		// Fresh executor with authoritative StopSettlementProbe bound to exact
+		// OperationID, InstanceID, Ownership, and BackendGeneration settles EXITED
+		// and completes full cleanup + valid CleanupReceipt + slice release.
+		probedCfg := execCfg
+		probedCfg.StopProbe = staticRuntimeStopProbe{res: podmanexecutor.StopSettlement{
+			Confirmed:   true,
+			OperationID: lostRec.LastOperationID,
+			InstanceID:  jRec.InstanceRef,
+			Ownership:   own,
+			NoEffect:    false,
+		}}
+		probedExec, err := podmanexecutor.New(probedCfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		probedCoord, err := containerexecutor.NewCoordinator(containerexecutor.CoordinatorConfig{
+			Executor: probedExec, Store: durableStore, Evidence: durableEvSink,
+			Redactor: runtimeSimpleRedactor{}, Now: time.Now, OpTimeout: 10 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rOut, rErr := probedCoord.Reconcile(t.Context(), containerexecutor.ReconcileRequest{Ownership: own})
+		if rErr != nil || rOut.Kind != containerexecutor.OutcomeExited {
+			t.Fatalf("probed Reconcile on lost Stop = (%+v, %v), want OutcomeExited", rOut, rErr)
+		}
+		cOut, cErr := probedCoord.StopAndCleanup(t.Context(), containerexecutor.StopRequest{
+			OperationID: "op-stop-finalize", Ownership: own, InstanceID: jRec.InstanceRef,
+		})
+		if cErr != nil || cOut.Kind != containerexecutor.OutcomeRemoved || !cOut.Record.CleanupVerified || !cOut.Record.TerminalProof {
+			t.Fatalf("probed StopAndCleanup after settled Stop = (%+v, %v), want OutcomeRemoved", cOut, cErr)
+		}
+		t.Log("fresh executor kept lost Stop unresolved on Reconcile and RecoverProtective; authoritative StopProbe settled EXITED and completed cleanup")
+	})
+}
+
+type dropStopReplyExecutor struct {
+	*podmanexecutor.Executor
+}
+
+func (d dropStopReplyExecutor) Stop(ctx context.Context, req containerexecutor.StopRequest) (containerexecutor.StopResult, error) {
+	if _, err := d.Executor.Stop(ctx, req); err != nil {
+		return containerexecutor.StopResult{}, err
+	}
+	return containerexecutor.StopResult{}, context.DeadlineExceeded
+}
+
+type staticRuntimeStopProbe struct {
+	res podmanexecutor.StopSettlement
+}
+
+func (p staticRuntimeStopProbe) VerifyStopped(context.Context, string, string) (podmanexecutor.StopSettlement, error) {
+	return p.res, nil
 }
 
 type dropRemoveReplyExecutor struct {

@@ -363,7 +363,7 @@ func (i *scopeInputs) approval(ctx context.Context, id string, op operation.Oper
 	if reauth != nil {
 		terms.ReauthGrantID = *reauth
 	}
-	if a, err = a.Approve(human, terms, now.Add(-time.Minute)); err != nil {
+	if a, err = a.Approve(human, terms, now.Add(-time.Minute), approval.Ceilings{MaxUses: 5, MaxLifetime: 24 * time.Hour}); err != nil {
 		return approval.Approval{}, err
 	}
 	rows, err := i.r.c.Owner(i.r.t).Query(ctx, `SELECT job_id::text, claim_epoch, (SELECT count(*) FROM morningstar.job_attempts t WHERE t.job_id = u.job_id) FROM morningstar.approval_uses u WHERE approval_id = $1 ORDER BY consumed_at, id`, id)
