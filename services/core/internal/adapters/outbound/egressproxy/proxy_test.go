@@ -334,3 +334,66 @@ func TestEgressProxyEnforcesHeaderBounds(t *testing.T) {
 		t.Fatalf("oversized header resp = %q, want 431 or 400", resp)
 	}
 }
+
+func TestCloseAttemptOverlapAndStaleCleanup(t *testing.T) {
+	pub := netip.MustParseAddr("93.184.216.34")
+	mgr := egressproxy.NewManager()
+	runtimeDir := t.TempDir()
+
+	// 1. Overlapping CloseAttempt(att-1) while StartJobProxy(att-1) is in flight
+	// aborts publication, cleans up the socket, and still permits att-2 to start.
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	startErrCh := make(chan error, 1)
+	go func() {
+		_, err := mgr.StartJobProxy(context.Background(), egressproxy.JobProxySpec{
+			JobID: "job-overlap", AttemptID: "att-1", ProgramID: "p1", AssessmentID: "a1",
+			RuntimeDir: runtimeDir,
+			Policy:     fakePolicy{allow: map[netip.Addr]bool{pub: true}},
+			Scope:      fakeScope{},
+			Resolver:   fakeResolver{answers: map[string][]netip.Addr{"allowed.test": {pub}}},
+			BeforePublishHook: func() {
+				close(entered)
+				<-release
+			},
+		})
+		startErrCh <- err
+	}()
+
+	<-entered
+	if err := mgr.CloseAttempt("job-overlap", "att-1"); err != nil {
+		t.Fatalf("CloseAttempt(att-1) during startup: %v", err)
+	}
+	close(release)
+	if err := <-startErrCh; !errors.Is(err, outbound.ErrEgressDenied) {
+		t.Fatalf("StartJobProxy(att-1) after overlapping CloseAttempt = %v, want ErrEgressDenied", err)
+	}
+
+	// 2. Retry attempt att-2 starts cleanly; stale CloseAttempt(att-1) must NOT close att-2.
+	h2, err := mgr.StartJobProxy(context.Background(), egressproxy.JobProxySpec{
+		JobID: "job-overlap", AttemptID: "att-2", ProgramID: "p1", AssessmentID: "a1",
+		RuntimeDir: runtimeDir,
+		Policy:     fakePolicy{allow: map[netip.Addr]bool{pub: true}},
+		Scope:      fakeScope{},
+		Resolver:   fakeResolver{answers: map[string][]netip.Addr{"allowed.test": {pub}}},
+	})
+	if err != nil {
+		t.Fatalf("StartJobProxy(att-2) after att-1 abort: %v", err)
+	}
+	defer h2.Close()
+
+	if err := mgr.CloseAttempt("job-overlap", "att-1"); err != nil {
+		t.Fatalf("stale CloseAttempt(att-1): %v", err)
+	}
+	if _, err := os.Stat(h2.SocketPath()); err != nil {
+		t.Fatalf("stale CloseAttempt(att-1) disturbed att-2 socket: %v", err)
+	}
+
+	// 3. Closing att-2 cleans up att-2's socket.
+	if err := mgr.CloseAttempt("job-overlap", "att-2"); err != nil {
+		t.Fatalf("CloseAttempt(att-2): %v", err)
+	}
+	if _, err := os.Stat(h2.SocketPath()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("att-2 socket still exists after CloseAttempt(att-2): %v", err)
+	}
+}

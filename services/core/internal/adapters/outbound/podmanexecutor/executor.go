@@ -51,8 +51,9 @@ const (
 	labelBackendGen  = "morn1ngst4r.backend_gen"
 	labelOperationID = "morn1ngst4r.operation_id"
 
-	defaultAPIVersion = "v5.0.0"
-	syntheticBaseURL  = "http://d"
+	defaultAPIVersion         = "v5.0.0"
+	syntheticBaseURL          = "http://d"
+	ContainerEgressSocketPath = "/run/morningstar/egress.sock"
 )
 
 // ExactBytesPin binds the pinned manifest digest to the actual immutable image
@@ -142,6 +143,24 @@ type StartSettlementProbe interface {
 	VerifyStarted(ctx context.Context, instanceID, operationID string) (StartSettlement, error)
 }
 
+// StopSettlement is an authoritative backend attestation proving whether a
+// specific Stop operation settled with effect (EXITED) or conclusively with
+// NoEffect (still RUNNING/CREATED) under the recorded ownership and backend
+// generation.
+type StopSettlement struct {
+	Confirmed   bool
+	OperationID string
+	InstanceID  string
+	Ownership   containerexecutor.OwnershipBinding
+	NoEffect    bool
+}
+
+// StopSettlementProbe optionally queries an authoritative backend journal or
+// event stream when reconciling an unresolved Stop after crash or lost reply.
+type StopSettlementProbe interface {
+	VerifyStopped(ctx context.Context, instanceID, operationID string) (StopSettlement, error)
+}
+
 // StopTrigger routes a CPU-monitor-initiated stop strictly through the
 // coordinator's CAS intent lifecycle (e.g., Coordinator.StopAndCleanup).
 // The monitor never bypasses the attempt journal by calling Executor.Stop directly.
@@ -178,6 +197,7 @@ type Config struct {
 	ExactBytesVerifier ExactBytesVerifier
 	RemovalProbe       RemovalSettlementProbe
 	StartProbe         StartSettlementProbe
+	StopProbe          StopSettlementProbe
 	CPUEnforcement     *CPUEnforcementConfig
 	Anchors            AnchorController
 	// Transport optionally overrides the Unix-socket HTTP transport for
@@ -241,6 +261,7 @@ type Executor struct {
 	exactBytes    ExactBytesVerifier
 	removalProbe  RemovalSettlementProbe
 	startProbe    StartSettlementProbe
+	stopProbe     StopSettlementProbe
 	cpuCfg        *CPUEnforcementConfig
 	anchors       AnchorController
 	mockTransport bool
@@ -248,6 +269,8 @@ type Executor struct {
 	mu              sync.Mutex
 	settledRemovals map[string]RemovalSettlement
 	settledStarts   map[string]StartSettlement
+	settledStops    map[string]StopSettlement
+	egressMounts    map[string]string // instanceID -> validated per-job egress socket path
 	monitors        map[string]*activeMonitor
 }
 
@@ -312,11 +335,14 @@ func New(cfg Config) (*Executor, error) {
 		exactBytes:      cfg.ExactBytesVerifier,
 		removalProbe:    cfg.RemovalProbe,
 		startProbe:      cfg.StartProbe,
+		stopProbe:       cfg.StopProbe,
 		cpuCfg:          cpuCopy,
 		anchors:         cfg.Anchors,
 		mockTransport:   cfg.Transport != nil,
 		settledRemovals: map[string]RemovalSettlement{},
 		settledStarts:   map[string]StartSettlement{},
+		settledStops:    map[string]StopSettlement{},
+		egressMounts:    map[string]string{},
 		monitors:        map[string]*activeMonitor{},
 	}
 
@@ -448,6 +474,30 @@ func (e *Executor) Create(ctx context.Context, req containerexecutor.CreateReque
 		wallSecs = 1
 	}
 
+	var egressSockForCreate string
+	if req.Egress != nil && req.Egress.Required {
+		if strings.TrimSpace(req.Egress.SocketPath) == "" ||
+			req.Egress.JobID != req.Ownership.JobID ||
+			req.Egress.AttemptID != req.Ownership.AttemptID {
+			return containerexecutor.CreateResult{}, fmt.Errorf("%w: egress binding missing or mismatched", containerexecutor.ErrIdentityMismatch)
+		}
+		validatedEgress, err := validatePrivateUnixSocket(req.Egress.SocketPath)
+		if err != nil {
+			return containerexecutor.CreateResult{}, fmt.Errorf("%w: egress socket: %v", ErrInvalidSocket, err)
+		}
+		egressSockForCreate = validatedEgress
+	}
+	if egressSockForCreate != "" {
+		mounts = append(mounts, map[string]any{
+			"Type":        "bind",
+			"Source":      egressSockForCreate,
+			"Destination": ContainerEgressSocketPath,
+			// "U" chowns only this per-job 0600 socket to the container's
+			// userns=auto mapped UID:GID while keeping its host parent dir 0700.
+			"Options": []string{"rw", "nosuid", "nodev", "noexec", "U"},
+		})
+	}
+
 	payload := map[string]any{
 		"image":                e.pin.createImageRef(),
 		"entrypoint":           e.pin.Entrypoint,
@@ -519,6 +569,11 @@ func (e *Executor) Create(ctx context.Context, req containerexecutor.CreateReque
 	if err := json.Unmarshal(data, &out); err != nil || strings.TrimSpace(out.ID) == "" {
 		return containerexecutor.CreateResult{}, fmt.Errorf("podman create returned invalid container id")
 	}
+	if egressSockForCreate != "" {
+		e.mu.Lock()
+		e.egressMounts[out.ID] = egressSockForCreate
+		e.mu.Unlock()
+	}
 	return containerexecutor.CreateResult{InstanceID: out.ID, Ownership: req.Ownership}, nil
 }
 
@@ -532,12 +587,37 @@ func (e *Executor) Create(ctx context.Context, req containerexecutor.CreateReque
 //   - ErrStartOutcomeAmbiguous: /start reached transport and its reply was lost,
 //     timed out, or daemon returned an ambiguous error; the pre-armed CPU
 //     monitor stays ACTIVE to supervise the potentially running container.
+func (e *Executor) expectedEgressSocket(instanceID string) string {
+	e.mu.Lock()
+	sock := e.egressMounts[instanceID]
+	e.mu.Unlock()
+	return sock
+}
+
 func (e *Executor) Start(ctx context.Context, req containerexecutor.StartRequest) (containerexecutor.StartResult, error) {
 	if err := e.checkFence(req.Ownership); err != nil {
 		return containerexecutor.StartResult{}, fmt.Errorf("%w: %w", ErrStartNotDispatched, err)
 	}
 	if strings.TrimSpace(req.InstanceID) == "" || strings.TrimSpace(req.OperationID) == "" {
 		return containerexecutor.StartResult{}, fmt.Errorf("%w: %w", ErrStartNotDispatched, containerexecutor.ErrIdentityMismatch)
+	}
+	expectedEgress := e.expectedEgressSocket(req.InstanceID)
+	if expectedEgress != "" && (req.Egress == nil || !req.Egress.Required) {
+		return containerexecutor.StartResult{}, fmt.Errorf("%w: %w: missing egress binding before start", ErrStartNotDispatched, containerexecutor.ErrIdentityMismatch)
+	}
+	if req.Egress != nil && req.Egress.Required {
+		if strings.TrimSpace(req.Egress.SocketPath) == "" ||
+			req.Egress.JobID != req.Ownership.JobID ||
+			req.Egress.AttemptID != req.Ownership.AttemptID {
+			return containerexecutor.StartResult{}, fmt.Errorf("%w: %w: egress binding mismatch before start", ErrStartNotDispatched, containerexecutor.ErrIdentityMismatch)
+		}
+		validatedEgress, verr := validatePrivateUnixSocket(req.Egress.SocketPath)
+		if verr != nil {
+			return containerexecutor.StartResult{}, fmt.Errorf("%w: %w: %v", ErrStartNotDispatched, ErrInvalidSocket, verr)
+		}
+		if expectedEgress != validatedEgress {
+			return containerexecutor.StartResult{}, fmt.Errorf("%w: %w: container egress socket mount disagrees with job binding", ErrStartNotDispatched, containerexecutor.ErrIdentityMismatch)
+		}
 	}
 	anchor, err := e.lookupBoundAnchor(ctx, req.Ownership, req.AnchorInvocationRef)
 	if err != nil {
@@ -1191,6 +1271,53 @@ func (e *Executor) buildSettlementProof(
 			}
 		}
 	}
+	// Only an explicit HTTP 204 Stop acknowledgement OR an authoritative
+	// backend StopSettlementProbe bound to OperationID, InstanceID, Ownership,
+	// and BackendGeneration can settle IntentStop. HTTP 304 ("already stopped")
+	// never records a settlement proof.
+	if state == containerexecutor.StateExited {
+		e.mu.Lock()
+		rec, ok := e.settledStops[removalKey(raw.ID, operationID)]
+		e.mu.Unlock()
+		if ok && rec.Confirmed && !rec.NoEffect && rec.OperationID == operationID && rec.InstanceID == raw.ID &&
+			rec.Ownership == own && rec.Ownership.BackendID == e.backendID && rec.Ownership.BackendGeneration == e.backendGen {
+			return &containerexecutor.SettlementProof{
+				Confirmed:   true,
+				OperationID: operationID,
+				Intent:      containerexecutor.IntentStop,
+				Ownership:   own,
+				InstanceID:  raw.ID,
+				NoEffect:    false,
+			}
+		}
+	}
+	if e.stopProbe != nil {
+		probed, err := e.stopProbe.VerifyStopped(ctx, raw.ID, operationID)
+		if err == nil && probed.Confirmed && probed.OperationID == operationID &&
+			probed.InstanceID == raw.ID && probed.Ownership == own &&
+			probed.Ownership.BackendID == e.backendID && probed.Ownership.BackendGeneration == e.backendGen {
+			if !probed.NoEffect && state == containerexecutor.StateExited {
+				return &containerexecutor.SettlementProof{
+					Confirmed:   true,
+					OperationID: operationID,
+					Intent:      containerexecutor.IntentStop,
+					Ownership:   own,
+					InstanceID:  raw.ID,
+					NoEffect:    false,
+				}
+			}
+			if probed.NoEffect && (state == containerexecutor.StateRunning || state == containerexecutor.StateCreated) {
+				return &containerexecutor.SettlementProof{
+					Confirmed:   true,
+					OperationID: operationID,
+					Intent:      containerexecutor.IntentStop,
+					Ownership:   own,
+					InstanceID:  raw.ID,
+					NoEffect:    true,
+				}
+			}
+		}
+	}
 	return nil
 }
 
@@ -1265,12 +1392,29 @@ func (e *Executor) buildObservedPolicy(raw podmanInspectJSON, opDigest string, e
 	mountShadowed := false
 	hostBinds := append([]string(nil), rawBinds...)
 	hostSockets := append([]string(nil), raw.HostConfig.HostSockets...)
+	expectedEgress := e.expectedEgressSocket(raw.ID)
 	for _, b := range rawBinds {
+		if expectedEgress != "" && strings.HasPrefix(b, expectedEgress+":"+ContainerEgressSocketPath) {
+			continue
+		}
 		if looksLikeSocketPath(b) {
 			hostSockets = append(hostSockets, b)
 		}
 	}
+	if expectedEgress != "" {
+		filtered := hostBinds[:0]
+		for _, b := range hostBinds {
+			if strings.HasPrefix(b, expectedEgress+":"+ContainerEgressSocketPath) {
+				continue
+			}
+			filtered = append(filtered, b)
+		}
+		hostBinds = filtered
+	}
 	for _, m := range rawMounts {
+		if expectedEgress != "" && m.Source == expectedEgress && m.Destination == ContainerEgressSocketPath {
+			continue
+		}
 		if mountShadowsPath(m.Destination, e.pin.ExecutablePath) {
 			mountShadowed = true
 		}
@@ -1589,6 +1733,20 @@ func (e *Executor) Stop(ctx context.Context, req containerexecutor.StopRequest) 
 	}
 	if status != http.StatusNoContent && status != http.StatusNotModified {
 		return containerexecutor.StopResult{}, fmt.Errorf("podman stop returned status %d", status)
+	}
+	// Only HTTP 204 proves this exact Stop operation stopped the container.
+	// HTTP 304 ("already stopped") is idempotent but does not prove OperationID
+	// caused the stop, nor does it authorize a second Stop or retry.
+	if status == http.StatusNoContent && strings.TrimSpace(req.OperationID) != "" {
+		e.mu.Lock()
+		e.settledStops[removalKey(req.InstanceID, req.OperationID)] = StopSettlement{
+			Confirmed:   true,
+			OperationID: req.OperationID,
+			InstanceID:  req.InstanceID,
+			Ownership:   req.Ownership,
+			NoEffect:    false,
+		}
+		e.mu.Unlock()
 	}
 	e.disarmMonitorNonBlocking(req.InstanceID)
 	return containerexecutor.StopResult{InstanceID: req.InstanceID}, nil

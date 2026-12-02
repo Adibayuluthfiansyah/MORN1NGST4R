@@ -255,11 +255,23 @@ type ObservedInstance struct {
 }
 
 // CreateRequest requests creation of a single hardened container.
+// EgressBinding binds a per-job private 0600 Unix egress proxy socket to the
+// exact authorized (JobID, AttemptID) through the Launch -> Create -> Start
+// path (M9 Phase B). Cross-job or missing bindings fail closed before Create
+// and Start.
+type EgressBinding struct {
+	Required   bool
+	JobID      string
+	AttemptID  string
+	SocketPath string
+}
+
 type CreateRequest struct {
 	OperationID         string
 	Ownership           OwnershipBinding
 	Policy              HardenedPolicy
 	AnchorInvocationRef string
+	Egress              *EgressBinding
 }
 
 // CreateResult is the typed outcome of Create.
@@ -274,6 +286,7 @@ type StartRequest struct {
 	Ownership           OwnershipBinding
 	InstanceID          string
 	AnchorInvocationRef string
+	Egress              *EgressBinding
 }
 
 // StartResult is the typed outcome of Start.
@@ -458,6 +471,8 @@ type LaunchRequest struct {
 // ReconcileRequest is the input to Coordinator.Reconcile.
 type ReconcileRequest struct {
 	Ownership OwnershipBinding
+	// CloseEgress is set by recovery callers preparing to terminate the attempt.
+	CloseEgress bool
 }
 
 // Outcome is the structured result of Launch, Reconcile, or StopAndCleanup.

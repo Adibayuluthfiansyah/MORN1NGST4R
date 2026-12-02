@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/adapters/inbound/http/router"
+	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/adapters/outbound/addresspolicy"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/adapters/outbound/bootstrapfile"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/adapters/outbound/evidencefile"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/adapters/outbound/passwordhash"
@@ -25,6 +26,7 @@ import (
 	authapp "github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/auth"
 	evidenceapp "github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/evidence"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/health"
+	labapp "github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/lab"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/recovery"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/config"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/domain/audit"
@@ -49,6 +51,9 @@ const (
 	// recoveryRetryInterval is how often the check repeats while the database
 	// is down at start.
 	recoveryRetryInterval = 5 * time.Second
+	// labSweepInterval bounds periodic M17 lab expiry and invalidation retries
+	// on the ms_api role (which holds UPDATE on lab_registrations and jobs).
+	labSweepInterval = 5 * time.Second
 )
 
 // auditRetryPolicy is the bound on the retries of an audit write (SEC 13, D-48).
@@ -73,6 +78,7 @@ type Server struct {
 	recovery *recovery.Service
 	auth     *authapp.Service
 	evidence *evidenceapp.Service
+	labs     *labapp.Service
 	files    *evidencefile.Store
 }
 
@@ -113,6 +119,7 @@ func NewServer(cfg config.Config, logOut io.Writer, opts ...ServerOption) (*Serv
 		rec    *recovery.Service
 		auth   *authapp.Service
 		evid   *evidenceapp.Service
+		labs   *labapp.Service
 		files  *evidencefile.Store
 	)
 	if o.database {
@@ -151,6 +158,15 @@ func NewServer(cfg config.Config, logOut io.Writer, opts ...ServerOption) (*Serv
 		evid = evidenceapp.New(evidenceapp.Deps{
 			Store: files, Repo: db.Evidence(), Audit: sink, Tx: db.Transactor(), NewID: ids.New, Now: time.Now, Logger: logger,
 		})
+		labRepo := db.Labs()
+		addrPolicy := addresspolicy.New(addresspolicy.Config{
+			OwnEndpoints:  serverOwnEndpoints{listen: cfg.HTTP.Listen},
+			LabAuthorizer: labRepo,
+		})
+		labs = labapp.New(labapp.Deps{
+			Store: labRepo, Tx: db.Transactor(), Reauth: auth, Audit: sink,
+			AddressPolicy: addrPolicy, NewID: ids.New, Now: time.Now,
+		})
 	}
 	healthSvc := health.New(probes, readinessTimeout, logger)
 
@@ -175,6 +191,7 @@ func NewServer(cfg config.Config, logOut io.Writer, opts ...ServerOption) (*Serv
 		recovery: rec,
 		auth:     auth,
 		evidence: evid,
+		labs:     labs,
 		files:    files,
 		http: &http.Server{
 			Handler:           handler,
@@ -212,6 +229,10 @@ func (s *Server) Recovery() *recovery.Service { return s.recovery }
 // Evidence returns the evidence use case, or nil WithoutDatabase. Use cases that
 // produce artifacts (tool results, notes) store them through its Capture.
 func (s *Server) Evidence() *evidenceapp.Service { return s.evidence }
+
+// Labs returns the M17 lab registration and lifecycle use case, or nil
+// WithoutDatabase. It runs on the ms_api database role.
+func (s *Server) Labs() *labapp.Service { return s.labs }
 
 // Close releases the database pool. Serve calls it when it returns.
 func (s *Server) Close() {
@@ -271,6 +292,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		_ = ln.Close()
 		return err
 	}
+	s.startLabSweep(checkCtx, &background)
 
 	s.logger.Info("server starting", "addr", ln.Addr().String())
 	errCh := make(chan error, 1)
@@ -353,4 +375,59 @@ func requireLoopback(a netip.Addr) error {
 		return fmt.Errorf("refusing to listen on %s: only loopback addresses are supported", a)
 	}
 	return nil
+}
+
+type serverOwnEndpoints struct {
+	listen netip.AddrPort
+}
+
+func (s serverOwnEndpoints) Snapshot(context.Context) (outbound.OwnEndpointSnapshot, error) {
+	if !s.listen.IsValid() {
+		return outbound.OwnEndpointSnapshot{}, nil
+	}
+	return outbound.OwnEndpointSnapshot{
+		// The server knows its own listener. Other application endpoints
+		// must be registered before this inventory can authorize lab traffic.
+		Complete: false,
+		Endpoints: []outbound.OwnEndpoint{{
+			Addr:  s.listen.Addr().Unmap(),
+			Port:  s.listen.Port(),
+			Label: "api",
+		}},
+	}, nil
+}
+
+// startLabSweep periodically expires due labs and retries pending job
+// stop-request invalidations on the ms_api role (M17).
+func (s *Server) startLabSweep(ctx context.Context, background *sync.WaitGroup) {
+	if s.labs == nil {
+		return
+	}
+	sweep := func() {
+		if s.recovery != nil && s.recovery.ClaimsAllowed() != nil {
+			return
+		}
+		sweepCtx, cancel := context.WithTimeout(ctx, recoveryCheckTimeout)
+		defer cancel()
+		if _, err := s.labs.ExpireDueLabs(sweepCtx); err != nil && ctx.Err() == nil {
+			s.logger.Warn("lab expiry sweep failed", "error", err.Error())
+		}
+		if _, err := s.labs.ReconcileInvalidations(sweepCtx); err != nil && ctx.Err() == nil {
+			s.logger.Warn("lab invalidation reconcile failed", "error", err.Error())
+		}
+	}
+	background.Add(1)
+	go func() {
+		defer background.Done()
+		ticker := time.NewTicker(labSweepInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				sweep()
+			}
+		}
+	}()
 }

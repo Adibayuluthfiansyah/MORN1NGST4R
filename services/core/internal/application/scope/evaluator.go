@@ -128,7 +128,7 @@ func (e *Evaluator) AuditDenial(ctx context.Context, who audit.Actor, r Request,
 	if len(reasons) > 0 {
 		reason = reasons[0]
 	}
-	detail, err := audit.ScopeEvaluation{Allowed: false, Reasons: reasons}.Detail()
+	detail, err := audit.ScopeEvaluation{Allowed: false, Reasons: reasons, DecidingRuleID: res.Verdict.MatchedRuleID}.Detail()
 	if err == nil {
 		detail["point"] = r.Point.String()
 		var ev audit.Event

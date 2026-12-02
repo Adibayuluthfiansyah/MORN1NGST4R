@@ -29,7 +29,7 @@ func TestOnlyAHumanDecidesAnApproval(t *testing.T) {
 			t.Errorf("%s: Request = %v, %v, want ErrActorNotHuman", name, a.Status(), err)
 		}
 		pending := requested(t, op)
-		if a, err := pending.Approve(who, terms, t0); !errors.Is(err, approval.ErrActorNotHuman) || !reflect.DeepEqual(a, approval.Approval{}) {
+		if a, err := pending.Approve(who, terms, t0, approval.Ceilings{MaxUses: 5, MaxLifetime: 24 * time.Hour}); !errors.Is(err, approval.ErrActorNotHuman) || !reflect.DeepEqual(a, approval.Approval{}) {
 			t.Errorf("%s: Approve = %v, %v, want ErrActorNotHuman and a zero value", name, a.Status(), err)
 		}
 		if _, err := pending.Reject(who, t0); !errors.Is(err, approval.ErrActorNotHuman) {
@@ -138,6 +138,22 @@ func TestDefaultTerms(t *testing.T) {
 	}
 }
 
+func TestApproveEnforcesPolicyCeilings(t *testing.T) {
+	terms := approval.Terms{ExpiresAt: t0.Add(time.Hour), MaxUses: 2, MaxAttempts: 1}
+	for _, limits := range []approval.Ceilings{
+		{},
+		{MaxUses: 1, MaxLifetime: time.Hour},
+		{MaxUses: 2, MaxLifetime: time.Minute},
+	} {
+		if _, err := requested(t, lowOp(t)).Approve(human(t), terms, t0, limits); !errors.Is(err, approval.ErrBadTerms) {
+			t.Fatalf("Approve with %+v = %v, want ErrBadTerms", limits, err)
+		}
+	}
+	if _, err := requested(t, lowOp(t)).Approve(human(t), terms, t0, approval.Ceilings{MaxUses: 2, MaxLifetime: time.Hour}); err != nil {
+		t.Fatalf("Approve within policy ceilings: %v", err)
+	}
+}
+
 func TestApproveRefusesBadTerms(t *testing.T) {
 	good := func() approval.Terms {
 		return approval.Terms{ExpiresAt: t0.Add(time.Hour), MaxUses: 2, MaxAttempts: 3}
@@ -159,7 +175,7 @@ func TestApproveRefusesBadTerms(t *testing.T) {
 	for _, tc := range lowCases {
 		terms := good()
 		tc.edit(&terms)
-		if a, err := requested(t, lowOp(t)).Approve(human(t), terms, t0); !errors.Is(err, approval.ErrBadTerms) || a.Status() != approval.StatusInvalid {
+		if a, err := requested(t, lowOp(t)).Approve(human(t), terms, t0, approval.Ceilings{MaxUses: 5, MaxLifetime: 24 * time.Hour}); !errors.Is(err, approval.ErrBadTerms) || a.Status() != approval.StatusInvalid {
 			t.Errorf("low-impact %s: %v, want ErrBadTerms", tc.name, err)
 		}
 	}
@@ -176,15 +192,15 @@ func TestApproveRefusesBadTerms(t *testing.T) {
 	} {
 		terms := approval.Terms{ExpiresAt: t0.Add(time.Minute), MaxUses: 1, MaxAttempts: 1, ReauthGrantID: "grant-1"}
 		tc.edit(&terms)
-		if _, err := requested(t, intrusiveOp(t)).Approve(human(t), terms, t0); !errors.Is(err, tc.wants) {
+		if _, err := requested(t, intrusiveOp(t)).Approve(human(t), terms, t0, approval.Ceilings{MaxUses: 5, MaxLifetime: 24 * time.Hour}); !errors.Is(err, tc.wants) {
 			t.Errorf("intrusive %s: %v, want %v", tc.name, err, tc.wants)
 		}
 	}
-	if _, err := requested(t, lowOp(t)).Approve(human(t), good(), time.Time{}); !errors.Is(err, approval.ErrInvalid) {
+	if _, err := requested(t, lowOp(t)).Approve(human(t), good(), time.Time{}, approval.Ceilings{MaxUses: 5, MaxLifetime: 24 * time.Hour}); !errors.Is(err, approval.ErrInvalid) {
 		t.Errorf("zero time: %v, want ErrInvalid", err)
 	}
 	// A low-impact approval needs no grant.
-	if _, err := requested(t, lowOp(t)).Approve(human(t), good(), t0); err != nil {
+	if _, err := requested(t, lowOp(t)).Approve(human(t), good(), t0, approval.Ceilings{MaxUses: 5, MaxLifetime: 24 * time.Hour}); err != nil {
 		t.Errorf("low-impact without a grant: %v", err)
 	}
 }
@@ -203,18 +219,30 @@ func TestOnlyTheDefinedTransitionsAreAllowed(t *testing.T) {
 	}
 	terms, _ := approval.DefaultTerms(operation.ClassLowImpact, t0)
 	steps := map[string]func() error{
-		"approve an approved": func() error { _, err := approved.Approve(human(t), terms, t0); return err },
-		"approve a rejected":  func() error { _, err := rejected.Approve(human(t), terms, t0); return err },
-		"approve a revoked":   func() error { _, err := revoked.Approve(human(t), terms, t0); return err },
-		"reject an approved":  func() error { _, err := approved.Reject(human(t), t0); return err },
-		"reject a rejected":   func() error { _, err := rejected.Reject(human(t), t0); return err },
-		"reject a revoked":    func() error { _, err := revoked.Reject(human(t), t0); return err },
-		"revoke a pending":    func() error { _, err := pending.Revoke(human(t), "x", t0); return err },
-		"revoke a rejected":   func() error { _, err := rejected.Revoke(human(t), "x", t0); return err },
-		"revoke a revoked":    func() error { _, err := revoked.Revoke(human(t), "x", t0); return err },
-		"approve the zero":    func() error { _, err := (approval.Approval{}).Approve(human(t), terms, t0); return err },
-		"reject the zero":     func() error { _, err := (approval.Approval{}).Reject(human(t), t0); return err },
-		"revoke the zero":     func() error { _, err := (approval.Approval{}).Revoke(human(t), "x", t0); return err },
+		"approve an approved": func() error {
+			_, err := approved.Approve(human(t), terms, t0, approval.Ceilings{MaxUses: 5, MaxLifetime: 24 * time.Hour})
+			return err
+		},
+		"approve a rejected": func() error {
+			_, err := rejected.Approve(human(t), terms, t0, approval.Ceilings{MaxUses: 5, MaxLifetime: 24 * time.Hour})
+			return err
+		},
+		"approve a revoked": func() error {
+			_, err := revoked.Approve(human(t), terms, t0, approval.Ceilings{MaxUses: 5, MaxLifetime: 24 * time.Hour})
+			return err
+		},
+		"reject an approved": func() error { _, err := approved.Reject(human(t), t0); return err },
+		"reject a rejected":  func() error { _, err := rejected.Reject(human(t), t0); return err },
+		"reject a revoked":   func() error { _, err := revoked.Reject(human(t), t0); return err },
+		"revoke a pending":   func() error { _, err := pending.Revoke(human(t), "x", t0); return err },
+		"revoke a rejected":  func() error { _, err := rejected.Revoke(human(t), "x", t0); return err },
+		"revoke a revoked":   func() error { _, err := revoked.Revoke(human(t), "x", t0); return err },
+		"approve the zero": func() error {
+			_, err := (approval.Approval{}).Approve(human(t), terms, t0, approval.Ceilings{MaxUses: 5, MaxLifetime: 24 * time.Hour})
+			return err
+		},
+		"reject the zero": func() error { _, err := (approval.Approval{}).Reject(human(t), t0); return err },
+		"revoke the zero": func() error { _, err := (approval.Approval{}).Revoke(human(t), "x", t0); return err },
 	}
 	for name, step := range steps {
 		if err := step(); !errors.Is(err, approval.ErrBadTransition) {

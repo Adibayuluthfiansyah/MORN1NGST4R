@@ -64,7 +64,9 @@ type JobProxySpec struct {
 
 type jobSlot struct {
 	starting     bool
+	attemptID    string
 	proxy        *jobProxy
+	closed       bool
 	revoked      bool
 	revokeReason string
 }
@@ -130,7 +132,7 @@ func (m *Manager) StartJobProxy(ctx context.Context, spec JobProxySpec) (outboun
 		}
 		return nil, fmt.Errorf("%w: proxy already active for job %s", outbound.ErrEgressDenied, spec.JobID)
 	}
-	slot := &jobSlot{starting: true}
+	slot := &jobSlot{starting: true, attemptID: spec.AttemptID}
 	m.jobs[spec.JobID] = slot
 	m.mu.Unlock()
 
@@ -226,6 +228,18 @@ func (m *Manager) StartJobProxy(ctx context.Context, spec JobProxySpec) (outboun
 		}
 		return nil, fmt.Errorf("%w: job revoked during proxy startup", outbound.ErrEgressDenied)
 	}
+	if slot.closed {
+		slot.starting = false
+		if m.jobs[spec.JobID] == slot {
+			delete(m.jobs, spec.JobID)
+		}
+		m.mu.Unlock()
+		jobCancel()
+		_ = ln.Close()
+		_ = os.Remove(sockPath)
+		_ = os.Remove(jobDir)
+		return nil, fmt.Errorf("%w: attempt closed during proxy startup", outbound.ErrEgressDenied)
+	}
 	slot.starting = false
 	jp.wg.Add(1)
 	slot.proxy = jp
@@ -257,6 +271,23 @@ func (m *Manager) Revoke(jobID, reason string) error {
 		return nil
 	}
 	return jp.Revoke(reason)
+}
+
+// CloseAttempt closes only the named attempt. A stale cleanup request cannot
+// close a later attempt's proxy or revoke the job's ability to retry.
+func (m *Manager) CloseAttempt(jobID, attemptID string) error {
+	m.mu.Lock()
+	slot := m.jobs[jobID]
+	var proxy *jobProxy
+	if slot != nil && slot.attemptID == attemptID {
+		slot.closed = true
+		proxy = slot.proxy
+	}
+	m.mu.Unlock()
+	if proxy == nil {
+		return nil
+	}
+	return proxy.Close()
 }
 
 type jobProxy struct {

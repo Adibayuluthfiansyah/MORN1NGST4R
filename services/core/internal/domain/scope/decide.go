@@ -84,6 +84,8 @@ type Verdict struct {
 	Outcome Outcome
 	// Reasons are stable codes. A deny has exactly one.
 	Reasons []string
+	// MatchedRuleID is the deciding scope rule ID when a scope rule matched (D-91).
+	MatchedRuleID string
 	// Authorized is set only when Outcome is OutcomeAllow.
 	Authorized AuthorizedOperation
 }
@@ -124,8 +126,11 @@ func Decide(in DecisionInput) Verdict {
 	if err != nil || canonicalText(tg) != op.Target() {
 		return verdictDeny(ReasonInvalidTarget)
 	}
-	if d := in.Rules.Evaluate(tg); !d.Allowed {
-		return verdictDeny(d.Reason)
+	evalDec := in.Rules.Evaluate(tg)
+	if !evalDec.Allowed {
+		v := verdictDeny(evalDec.Reason)
+		v.MatchedRuleID = evalDec.MatchedRuleID
+		return v
 	}
 
 	class := op.Class()
@@ -133,7 +138,9 @@ func Decide(in DecisionInput) Verdict {
 		return verdictDeny(ReasonInvalidInput)
 	}
 	if !class.IsActive() {
-		return allow(in, now.Add(AuthorizationTTL))
+		v := allow(in, now.Add(AuthorizationTTL))
+		v.MatchedRuleID = evalDec.MatchedRuleID
+		return v
 	}
 
 	// Active operations.
@@ -189,7 +196,9 @@ func Decide(in DecisionInput) Verdict {
 	if ap.ExpiresAt().Before(expires) {
 		expires = ap.ExpiresAt()
 	}
-	return allow(in, expires)
+	v := allow(in, expires)
+	v.MatchedRuleID = evalDec.MatchedRuleID
+	return v
 }
 
 func allow(in DecisionInput, expires time.Time) Verdict {

@@ -3,11 +3,20 @@ package bootstrap
 import (
 	"bytes"
 	"encoding/json"
+	"net/netip"
 	"strings"
 	"testing"
 
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/config"
 )
+
+func TestAPIListenerAloneIsNotACompleteOwnEndpointInventory(t *testing.T) {
+	provider := serverOwnEndpoints{listen: netip.MustParseAddrPort("127.0.0.1:8080")}
+	snapshot, err := provider.Snapshot(t.Context())
+	if err != nil || snapshot.Complete {
+		t.Fatalf("API-only inventory = %+v, %v; want incomplete inventory", snapshot, err)
+	}
+}
 
 // The logger that NewServer builds must be the redacting one, and its output
 // must go to the writer the caller gave. White-box on purpose: nothing a

@@ -79,7 +79,7 @@ func (s *sandboxLifecycle) Launch(ctx context.Context, own sandboxrunner.Coordin
 }
 
 func (s *sandboxLifecycle) Reconcile(ctx context.Context, own sandboxrunner.CoordinatorOwnership) (sandboxrunner.CoordinatorOutcome, error) {
-	out, err := s.coord.Reconcile(ctx, containerexecutor.ReconcileRequest{Ownership: toCEOwn(own)})
+	out, err := s.coord.Reconcile(ctx, containerexecutor.ReconcileRequest{Ownership: toCEOwn(own), CloseEgress: true})
 	return fromCEOutcome(out), err
 }
 

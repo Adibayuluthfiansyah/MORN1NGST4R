@@ -106,7 +106,7 @@ func approved(t testing.TB, op operation.Operation) approval.Approval {
 	if op.Class() == operation.ClassIntrusive {
 		terms.ReauthGrantID = "grant-1"
 	}
-	a, err = a.Approve(human(t), terms, t0)
+	a, err = a.Approve(human(t), terms, t0, approval.Ceilings{MaxUses: 5, MaxLifetime: 24 * time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}

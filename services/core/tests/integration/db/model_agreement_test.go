@@ -111,7 +111,7 @@ func TestSQLClaimAgreesWithTheDomainModel(t *testing.T) {
 				t.Fatal(err)
 			}
 			if sc.status != "pending" {
-				model, err = model.Approve(human, terms, t0)
+				model, err = model.Approve(human, terms, t0, approval.Ceilings{MaxUses: 5, MaxLifetime: 24 * time.Hour})
 				if err != nil {
 					t.Fatal(err)
 				}

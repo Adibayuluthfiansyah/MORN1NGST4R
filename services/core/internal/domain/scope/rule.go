@@ -79,12 +79,22 @@ func (e *UnsupportedExclusionError) Is(target error) bool { return target == Err
 // every Rule is canonical and complete. The zero Rule has no kind and is
 // invalid: a RuleSet that holds one denies everything.
 type Rule struct {
+	id      string
 	kind    RuleKind
 	exclude bool
 	host    Host
 	addr    netip.Addr
 	prefix  netip.Prefix
 	ports   PortSet
+}
+
+// ID returns the optional rule identifier attached for audit attribution (D-91).
+func (r Rule) ID() string { return r.id }
+
+// WithID returns a copy of r carrying id for D-91 deciding-rule attribution.
+func (r Rule) WithID(id string) Rule {
+	r.id = id
+	return r
 }
 
 // Kind returns the rule kind.

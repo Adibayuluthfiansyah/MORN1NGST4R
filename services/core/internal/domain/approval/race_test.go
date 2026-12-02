@@ -129,7 +129,7 @@ func TestFanOutNeverMultipliesTheApprovedRate(t *testing.T) {
 			s.Limits = operation.Limits{MaxConcurrency: conc, MaxDuration: time.Hour, RequestsPerMinute: rpm}
 			op := mustOp(t, s)
 			terms, _ := approval.DefaultTerms(op.Class(), t0)
-			a, err := requested(t, op).Approve(human(t), terms, t0)
+			a, err := requested(t, op).Approve(human(t), terms, t0, approval.Ceilings{MaxUses: 5, MaxLifetime: 24 * time.Hour})
 			if err != nil {
 				t.Fatal(err)
 			}
