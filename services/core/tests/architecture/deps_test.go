@@ -124,6 +124,11 @@ var rules = []rule{
 	// net/http is permitted solely for local private Unix-socket API calls;
 	// process creation (os/exec, syscall, plugin) remains forbidden.
 	{prefix: "internal/adapters/outbound/podmanexecutor", internal: []string{"internal/adapters/outbound/containerexecutor", "internal/ports/outbound", "internal/domain", "internal/platform", "internal/infrastructure"}, forbidStd: std()},
+	// Narrow M9 egress enforcement HTTP adapters (D-40, D-41): net/http is
+	// permitted solely for egress enforcement; process creation (os/exec,
+	// syscall, plugin) remains forbidden.
+	{prefix: "internal/adapters/outbound/egressclient", internal: []string{"internal/ports/outbound", "internal/domain", "internal/platform", "internal/infrastructure"}, forbidStd: std()},
+	{prefix: "internal/adapters/outbound/egressproxy", internal: []string{"internal/adapters/outbound/egressclient", "internal/ports/outbound", "internal/domain", "internal/platform", "internal/infrastructure"}, forbidStd: std()},
 	{prefix: "internal/infrastructure", internal: []string{"internal/infrastructure"}, forbidStd: std()},
 	{prefix: "internal/platform", internal: []string{"internal/platform"}, forbidStd: []string{"plugin"}},
 	{prefix: "internal/config", forbidStd: std("net/http")},
