@@ -9,11 +9,13 @@
 package posix
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"syscall"
+	"time"
 )
 
 // NoFollow is the open flag that refuses a symlink in the last path element.
@@ -21,6 +23,29 @@ const NoFollow = syscall.O_NOFOLLOW
 
 // NonBlock is the open flag that keeps the open of a named pipe from waiting for a writer.
 const NonBlock = syscall.O_NONBLOCK
+
+// LockOpenFile holds an exclusive advisory lock until the caller closes file.
+func LockOpenFile(ctx context.Context, file *os.File) error {
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
 
 // LockFile takes an exclusive advisory lock (flock) on the file at path, which
 // it creates with mode 0600 when it does not exist. It blocks until the lock is

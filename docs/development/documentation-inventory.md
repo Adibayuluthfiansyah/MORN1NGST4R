@@ -35,8 +35,7 @@ A path ending in `/` covers everything under it. "Action" says what this round d
 | `docs/decisions/pending/F-password-recovery-proposal.md` | B | Public | History of the recovery decision (D-68) | None |
 | `docs/decisions/pending/B1-security-review.md` | B | Public | Review record of the applied security patch | None |
 | `docs/decisions/pending/B1-security.md.diff` | B | Public | The applied patch, kept as a record | None |
-| `docs/decisions/pending/E1-architecture-split-mapping.md` | C | Candidate to retire | A proposal to split `architecture.md` that was never applied and is stale against revision 8. Its header says so. | Kept. **OWNER decision**: remove from the public tree or regenerate |
-| `docs/decisions/pending/E1-architecture-steering.draft.md` | C | Candidate to retire | Same proposal, draft steering text | Kept. **OWNER decision** as above |
+| E1 architecture-split mapping and replacement steering draft | C | Retired | The proposal was never applied and was stale against the architecture steering | Removed from the current tree and retained in repository history |
 | `docs/design/` | A | Public | Database design, API contract, recovery generation, DQ register, review | Hardened this round |
 | `docs/security/threat-model.md` | A | Public | The authoritative threat model | T-73 added |
 | `docs/security/feasibility/` | B | Public | Sandbox and egress spike results. Reference-host description and `/tmp` scratch names are kept because they limit the claims. No credentials, no user names, no real targets. | Scanned, none |
@@ -77,4 +76,4 @@ Run on the tracked and untracked-but-not-ignored files of `docs/`, `.kiro/` (out
 | Host-specific operational details | The reference host (distribution, kernel, tool versions) is named in the feasibility records and the threat model because it bounds what was verified. It carries no identifier of the person or the network. |
 | Accidental third-party skill content | None tracked. The generated Caveman rule and the skill payload are git-ignored. |
 
-Findings that are not an exposure but remain decisions for the owner: the two stale E1 proposal files (category C), and whether the roughly 150 KB of feasibility logs under `scripts/spikes/*/last-run/` stay in the tree.
+The roughly 150 KB of feasibility logs under `scripts/spikes/*/last-run/` remain evidence for the spike records. Keep cited evidence with its source.

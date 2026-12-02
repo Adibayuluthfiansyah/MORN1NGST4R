@@ -124,6 +124,63 @@ type MorningstarBootstrapSecret struct {
 	ConsumedUserID pgtype.UUID
 }
 
+type MorningstarContainerAttemptEvidence struct {
+	EvidenceKey       string
+	EvidenceItemID    pgtype.UUID
+	AttemptID         pgtype.UUID
+	JobID             pgtype.UUID
+	ClaimEpoch        int32
+	OperationDigest   []byte
+	BackendKey        string
+	BackendGeneration int64
+	InstanceRef       string
+	ExitCode          int32
+	OutputBytes       int64
+	Truncated         bool
+	Redacted          bool
+	ContentDigest     string
+	PayloadSha256     []byte
+	StorageKey        string
+	ProofRef          string
+	RecordedAt        pgtype.Timestamptz
+}
+
+type MorningstarContainerAttemptJournal struct {
+	AttemptID                 pgtype.UUID
+	JobID                     pgtype.UUID
+	ClaimEpoch                int32
+	OperationDigest           []byte
+	BackendKey                string
+	BackendGeneration         int64
+	Version                   int64
+	State                     string
+	InstanceRef               *string
+	LastIntent                string
+	LastOperationKey          string
+	LastDispatch              string
+	LastSettledNoEffect       bool
+	NotDispatchedIntent       string
+	NotDispatchedOperationKey string
+	DesiredPolicyJson         []byte
+	ExitCode                  *int32
+	TimedOut                  bool
+	NoLaunchProof             bool
+	NoLaunchReceipt           *string
+	PolicyDrift               bool
+	EvidenceRetained          bool
+	EvidenceKey               *string
+	EvidenceDigest            *string
+	EvidenceProofRef          *string
+	CleanupVerified           bool
+	CleanupReceipt            *string
+	TerminalProof             bool
+	LastError                 *string
+	WallDeadlineRfc3339Nano   *string
+	UpdatedAt                 pgtype.Timestamptz
+	RetryBlockReason          *string
+	AnchorInvocationRef       *string
+}
+
 type MorningstarEvidenceIntegrityCheck struct {
 	ID             pgtype.UUID
 	EvidenceID     pgtype.UUID
@@ -228,6 +285,42 @@ type MorningstarJobAttempt struct {
 	ArgvRedacted           []byte
 	LimitsApplied          []byte
 	OutputBytes            *int64
+}
+
+type MorningstarJobAttemptAuthority struct {
+	AttemptID          pgtype.UUID
+	JobID              pgtype.UUID
+	ClaimEpoch         int32
+	WorkerInstance     string
+	RecoveryGeneration int64
+	OperationDigest    []byte
+	BackendKey         string
+	BackendGeneration  int64
+	InstanceRef        *string
+	CreatedAt          pgtype.Timestamptz
+	BoundAt            pgtype.Timestamptz
+}
+
+type MorningstarJobAttemptProof struct {
+	AttemptID           pgtype.UUID
+	JobID               pgtype.UUID
+	ClaimEpoch          int32
+	WorkerInstance      string
+	RecoveryGeneration  int64
+	OperationDigest     []byte
+	BackendKey          string
+	BackendGeneration   int64
+	InstanceRef         *string
+	InstanceBindingRef  *string
+	NoLaunch            bool
+	NoEarlierSideEffect bool
+	OperationKey        string
+	EvidenceRef         *string
+	ReceiptRef          string
+	ExitCode            *int32
+	TimedOut            bool
+	RecordedAt          pgtype.Timestamptz
+	RetryBlockReason    *string
 }
 
 type MorningstarJobTransition struct {

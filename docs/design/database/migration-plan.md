@@ -35,6 +35,10 @@ Status: design proposal. This is a specification. No migration file exists or is
 | 00017 | `evidence_integrity` | M6 | 00009, 00015 | yes | none |
 | 00018 | `job_lifecycle` | M7 | 00006, 00015, 00016 | yes | none |
 | 00019 | `retention` | M7 | 00002, 00017, 00018 | yes | none |
+| 00020 | `attempt_proofs` | M8 (Stage 2B) | 00006, 00015, 00018 | yes | Attempt authority and proof history |
+| 00021 | `container_attempt_journal` | M8 (A5-2) | 00009, 00017, 00020 | yes | Durable CAS container attempt journal and idempotent evidence metadata |
+| 00022 | `attempt_retry_block_reason` | M8 (DEC-5) | 00020, 00021 | yes | Durable DEC-5 retry block reasons and terminal proof parity |
+| 00023 | `container_slice_binding` | M8 (DEC-5) | 00021, 00022 | yes | Write-once systemd anchor invocation |
 
 ## Detail per migration
 
@@ -232,6 +236,42 @@ Status: design proposal. This is a specification. No migration file exists or is
 - Depends on: 00002, 00017, 00018
 - Forward behavior: runs in one transaction.
 - Rollback consideration: none. Migrations are forward only.
+
+### 00020 `attempt_proofs`
+
+- Purpose: Durable attempt authority bindings, append-only terminal/no-launch cleanup receipts, and database-enforced proof checks for job_attempts termination confirmation (M8 Stage 2B, D-80 forward-only).
+- Milestone: M8 (Stage 2B)
+- Tables created: `job_attempt_authorities`, `job_attempt_proofs`
+- Cross-migration foreign keys created here (the referenced or referencing table is created here, DB-21): `job_attempt_authorities(attempt_id)` -> `job_attempts`; `job_attempt_authorities(job_id)` -> `jobs`; `job_attempt_proofs(job_id)` -> `jobs`
+- Other objects: indexes `job_attempt_authorities_job_idx` and `job_attempt_proofs_job_idx`; triggers `job_attempt_authorities_guard` (append-only except one-time binding of `instance_ref` and `bound_at`, consistent with any existing proof and `process_group_ref`), `job_attempt_proofs_guard` (append-only, parity with recorded authority, bound authority required for launched-instance proofs), `job_attempts_proof_guard` (`BEFORE INSERT OR UPDATE` on `job_attempts`: enforces safe initial `launching` state without pre-set confirmation on `INSERT`, and requires matching authority and proof rows with consistent instance binding on any `UPDATE` that sets `termination_confirmed_at` or enters a terminal state), and `forbid_truncate` on both tables. All supported writers follow a single cycle-free parent-first lock protocol: `morningstar.jobs` row lock (`FOR UPDATE` in worker `LockJob`/`ListExpiredLeases`, `FOR NO KEY UPDATE` pre-locked in `persistence.Jobs` and blocking in `BEFORE INSERT`, or bounded `FOR NO KEY UPDATE NOWAIT` -> `55P03` in `BEFORE UPDATE` to refuse out-of-order direct child `UPDATE`s before a cycle can form) -> child tuple `FOR NO KEY UPDATE` -> per-attempt advisory lock (`pg_advisory_xact_lock` on `INSERT`, `pg_try_advisory_xact_lock` -> `55P03` on `UPDATE`) -> plain cross-table `SELECT`s under `READ COMMITTED` and compatible `AFTER-INSERT` FK `FOR KEY SHARE` locks. Grants: `ms_worker` SELECT, INSERT, UPDATE (`instance_ref`, `bound_at`) on `job_attempt_authorities` and SELECT, INSERT on `job_attempt_proofs`.
+- Depends on: 00006, 00015, 00018
+- Forward behavior: runs in one transaction. Historical `job_attempts` rows without proofs are untouched and remain fail-closed for retry and recovery.
+- Rollback consideration: none. Migrations are forward only (D-80); recovery uses a forward corrective migration or restore from verified backup with external marker mismatch detection.
+
+### 00021 `container_attempt_journal`
+
+- Purpose: Durable CAS-versioned container attempt journal bound to 00020 attempt authority (preserving exact nanosecond wall-deadline precision for Stage 1 receipt verification across restarts) and append-only idempotent container evidence metadata linking logical evidence keys to `evidence_items` while raw redacted bytes stay on the filesystem (D-62, D-77, D-80 forward-only, M8 A5-2).
+- Milestone: M8 (A5-2)
+- Tables created: `container_attempt_journals`, `container_attempt_evidence`
+- Cross-migration foreign keys created here (the referenced or referencing table is created here, DB-21): `container_attempt_journals(attempt_id)` -> `job_attempt_authorities`; `container_attempt_journals(job_id)` -> `jobs`; `container_attempt_evidence(evidence_item_id)` -> `evidence_items`; `container_attempt_evidence(attempt_id)` -> `job_attempt_authorities`; `container_attempt_evidence(job_id)` -> `jobs`
+- Other objects include indexes `container_attempt_journals_job_idx`, `container_attempt_evidence_attempt_idx`, and `container_attempt_evidence_job_idx`. The journal guard enforces the initial create intent, legal Stage 1 transitions, CAS version, immutable identity and deadline, and matching retained evidence before Remove. The evidence guard binds metadata to the journaled exit and the redacted `evidence_items` row. The 00021 authority trigger checks instance binding against the journal after the 00020 guard acquires the parent and attempt locks. The two new tables refuse truncation.
+- Grants give `ms_worker` SELECT, INSERT, and UPDATE on the journal and SELECT and INSERT on the evidence binding. `ms_retention` may SELECT the evidence binding.
+- The PostgreSQL adapter owns the commit for journal writes and for evidence retention. Evidence metadata, status, binding, and the `evidence.captured` audit event commit together. The filesystem publication lock covers file adoption and the orphan sweep. Adopting a file from an interrupted publish requires a successful directory sync before metadata commit.
+- Depends on: 00009, 00017, 00020
+- Forward behavior: runs in one transaction. Migration files 00001–00020 and historical rows are preserved.
+- Rollback consideration: none. Migrations are forward only (D-80); recovery uses a forward corrective migration or restore from verified backup with external marker mismatch detection.
+
+### 00022 `attempt_retry_block_reason`
+
+- Depends on: 00020, 00021.
+- Tables created: none.
+- Adds nullable retry block reasons to the journal and terminal proof. The journal reason is immutable once set and cannot be set after proof publication. Proof insertion compares journal reason and terminal receipt under the existing parent-first and per-attempt locks. Existing rows retain their original receipt format.
+
+### 00023 `container_slice_binding`
+
+- Depends on: 00021, 00022.
+- Tables created: none.
+- Adds a nullable anchor invocation reference to the attempt journal. The parent-first guard allows the binding as the sole change to the initial create intent, apart from advancing its CAS version and timestamp. Existing rows remain nullable. Bound attempts cannot publish a no-launch proof while carrying the anchor binding.
 
 ## Grants matrix (migration 00015)
 

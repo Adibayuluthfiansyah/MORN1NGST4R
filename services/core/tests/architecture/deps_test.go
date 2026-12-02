@@ -120,6 +120,10 @@ var rules = []rule{
 	{prefix: "internal/adapters/outbound", internal: []string{"internal/ports/outbound", "internal/domain", "internal/platform", "internal/infrastructure"}, forbidStd: std("net/http")},
 	// The PostgreSQL adapter keeps its sqlc-generated queries in a sub-package.
 	{prefix: "internal/adapters/outbound/persistence", internal: []string{"internal/adapters/outbound/persistence", "internal/ports/outbound", "internal/domain", "internal/platform", "internal/infrastructure"}, forbidStd: std("net/http")},
+	// Narrow Podman rootless Unix-socket API adapter (M8 A5-3 source/mock):
+	// net/http is permitted solely for local private Unix-socket API calls;
+	// process creation (os/exec, syscall, plugin) remains forbidden.
+	{prefix: "internal/adapters/outbound/podmanexecutor", internal: []string{"internal/adapters/outbound/containerexecutor", "internal/ports/outbound", "internal/domain", "internal/platform", "internal/infrastructure"}, forbidStd: std()},
 	{prefix: "internal/infrastructure", internal: []string{"internal/infrastructure"}, forbidStd: std()},
 	{prefix: "internal/platform", internal: []string{"internal/platform"}, forbidStd: []string{"plugin"}},
 	{prefix: "internal/config", forbidStd: std("net/http")},
@@ -464,6 +468,9 @@ func TestRuleEngineDetectsViolations(t *testing.T) {
 		{"outbound adapter imports application", "internal/adapters/outbound/persistence", []string{m + "internal/application/health"}, "application"},
 		{"outbound adapter imports inbound adapter", "internal/adapters/outbound/persistence", []string{m + "internal/adapters/inbound/http/router"}, "adapters/inbound"},
 		{"outbound adapter runs commands", "internal/adapters/outbound/persistence", []string{"os/exec"}, "os/exec"},
+		{"podman adapter runs commands", "internal/adapters/outbound/podmanexecutor", []string{"os/exec"}, "os/exec"},
+		{"podman adapter imports syscall", "internal/adapters/outbound/podmanexecutor", []string{"syscall"}, "syscall"},
+		{"podman adapter imports application", "internal/adapters/outbound/podmanexecutor", []string{m + "internal/application/health"}, "application"},
 		{"infrastructure imports domain", "internal/infrastructure/logging", []string{m + "internal/domain/scope"}, "domain"},
 		{"infrastructure runs commands", "internal/infrastructure/logging", []string{"os/exec"}, "os/exec"},
 		{"gin outside the http adapter", "internal/bootstrap", []string{"github.com/gin-gonic/gin"}, "third-party"},

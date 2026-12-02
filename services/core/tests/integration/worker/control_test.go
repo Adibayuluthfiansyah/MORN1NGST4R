@@ -432,7 +432,7 @@ func TestATimeoutIsFinal(t *testing.T) {
 	f := r.seedJob(jobSpec{Risk: job.Passive, Retry: job.RetryBounded, MaxAttempts: 3})
 	w := r.worker("worker-a")
 	a := mustLaunch(t, w, mustClaim(t, w))
-	r.runner.last().done <- outbound.ProcessExit{TimedOut: true}
+	r.runner.last().timeout()
 	if err := w.Supervise(t.Context(), a); err != nil {
 		t.Fatal(err)
 	}

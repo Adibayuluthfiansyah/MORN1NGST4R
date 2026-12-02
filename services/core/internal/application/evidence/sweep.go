@@ -6,6 +6,7 @@ import (
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/domain/audit"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/domain/evidence"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/ports/inbound"
+	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/ports/outbound"
 )
 
 type (
@@ -27,34 +28,15 @@ type (
 // the actor.
 func (s *Service) Sweep(ctx context.Context, p SweepPolicy) (SweepResult, error) {
 	var res SweepResult
-	files, err := s.Store.List(ctx)
+	sweep := func() error { return s.sweepFiles(ctx, p, &res) }
+	var err error
+	if store, ok := s.Store.(outbound.EvidencePublicationStore); ok {
+		err = store.WithPublicationLock(ctx, sweep)
+	} else {
+		err = sweep()
+	}
 	if err != nil {
 		return res, err
-	}
-	var keys []string
-	for _, f := range files {
-		if f.IsKey && !f.Special {
-			keys = append(keys, f.Name)
-		}
-	}
-	known, err := s.Repo.KnownKeys(ctx, keys)
-	if err != nil {
-		return res, mapError(err)
-	}
-	cutoff := s.Now().Add(-p.OrphanAge)
-	for _, f := range files {
-		switch {
-		case f.Special || (!f.IsKey && !f.Temporary):
-			res.Unrecognized++
-		case f.Temporary:
-			if f.ModTime.Before(cutoff) && s.Store.RemoveTemporary(ctx, f.Name) == nil {
-				res.TemporaryRemoved++
-			}
-		case !known[f.Name] && f.ModTime.Before(cutoff):
-			if s.Store.Remove(ctx, f.Name) == nil {
-				res.OrphansRemoved++
-			}
-		}
 	}
 
 	due, err := s.Repo.DueForCheck(ctx, s.Now().Add(-p.RecheckAfter), max(p.Batch, 1))
@@ -76,4 +58,41 @@ func (s *Service) Sweep(ctx context.Context, p SweepPolicy) (SweepResult, error)
 		}
 	}
 	return res, nil
+}
+
+func (s *Service) sweepFiles(ctx context.Context, p SweepPolicy, res *SweepResult) error {
+	files, err := s.Store.List(ctx)
+	if err != nil {
+		return err
+	}
+	var keys []string
+	for _, f := range files {
+		if f.IsKey && !f.Special {
+			keys = append(keys, f.Name)
+		}
+	}
+	known, err := s.Repo.KnownKeys(ctx, keys)
+	if err != nil {
+		return mapError(err)
+	}
+	cutoff := s.Now().Add(-p.OrphanAge)
+	for _, f := range files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		switch {
+		case f.Special || (!f.IsKey && !f.Temporary):
+			res.Unrecognized++
+		case f.Temporary:
+			if f.ModTime.Before(cutoff) && s.Store.RemoveTemporary(ctx, f.Name) == nil {
+				res.TemporaryRemoved++
+			}
+		case !known[f.Name] && f.ModTime.Before(cutoff):
+			if s.Store.Remove(ctx, f.Name) == nil {
+				res.OrphansRemoved++
+			}
+		}
+	}
+
+	return nil
 }

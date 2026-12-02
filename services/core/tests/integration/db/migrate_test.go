@@ -32,7 +32,7 @@ func TestMigrationsApplyInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []int64{0, 1, 2, 3, 4, 5, 6, 7, 9, 13, 14, 15, 16, 17, 18, 19}
+	want := []int64{0, 1, 2, 3, 4, 5, 6, 7, 9, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23}
 	if len(got) != len(want) {
 		t.Fatalf("applied versions = %v, want %v", got, want)
 	}
@@ -89,8 +89,8 @@ func TestSchemaMatchesTheDataDictionary(t *testing.T) {
 		}
 		want[s[1]] = cols
 	}
-	if len(want) != 36 {
-		t.Fatalf("the data dictionary has %d tables in the domains of M3 and M6, want 36", len(want))
+	if len(want) != 40 {
+		t.Fatalf("the data dictionary has %d tables in the implemented database domains, want 40", len(want))
 	}
 
 	rows, err := conn.Query(t.Context(), `

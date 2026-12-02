@@ -1,6 +1,6 @@
 # Getting started (development)
 
-This page covers the first implementation phase: the Go server skeleton, the web shell, configuration loading and the two health endpoints. It describes what exists and what does not. Requirements and designs live in the documents named in `docs/README.md`. This page does not change them.
+This page covers the development workflow for the Go API, worker, PostgreSQL, and Next.js shell through M7. The [documentation index](../README.md) links to the requirements and decisions.
 
 ## What is implemented
 
@@ -11,8 +11,8 @@ This page covers the first implementation phase: the Go server skeleton, the web
 | Inbound HTTP adapter (Gin): request id, Host allow-list, access log, panic recovery, error envelope | Implemented |
 | `GET /api/v1/health/live` and `GET /api/v1/health/ready` | Implemented |
 | Dependency-direction test (gate G-arch) | Implemented |
-| `internal/domain/scope` (M1): host, address, prefix and port parsing, rules, `RuleSet.Evaluate`. Standard library only, not called by any other package yet | Implemented |
-| `internal/domain/actor`, `operation`, `approval` and `scope.Decide` (M2): actors, the canonical operation and its hash, approvals with their consumption state machine, the pure decision function and `AuthorizedOperation`. Standard library only, not called by any other package yet | Implemented |
+| `internal/domain/scope` (M1): host, address, prefix and port parsing, rules, `RuleSet.Evaluate`. Standard library only | Implemented |
+| `internal/domain/actor`, `operation`, `approval` and `scope.Decide` (M2): actors, the canonical operation and its hash, approvals with their consumption state machine, the pure decision function and `AuthorizedOperation`. The M7 scope evaluator calls `scope.Decide` | Implemented |
 | PostgreSQL (M3): per-user cluster script, 33 tables in 10 migrations, four login roles, append-only audit table, atomic approval consumption, recovery generation (marker and reconciliation), database readiness probe | Implemented. See the section "Database" below |
 | Audit (M5): the `audit` domain (event model, action catalog, redaction, retry policy), the `AuditSink` port (`Require`, `Record`, `Gate`) and its PostgreSQL adapter with bounded retries and a persistent alert (`system_alerts`), the anonymous actor kind, a server-generated correlation id, and the coalescing of repeated rate-limited refusals | Implemented |
 | Authentication and session (M4): one local account, Argon2id, server-side sessions with hashed tokens, HttpOnly cookies, CSRF, Origin and Host checks, login rate limit, bootstrap secret on a memory-backed file, one-time recovery code, re-authentication grants, recovery gating and the reconcile route (`GET /session`, `POST /setup/account`, `/session/login`, `/session/logout`, `GET /sessions`, `POST /sessions/{id}/revoke`, `/session/reauthenticate`, `/recovery/reset`, `/system/recovery/reconcile`, `/account/password`) | Implemented |
@@ -26,11 +26,19 @@ This page covers the first implementation phase: the Go server skeleton, the web
 | Area | State |
 | --- | --- |
 | Login, bootstrap and recovery screens | Not built (M13). Until then the routes are used with an HTTP client that keeps cookies and sends the CSRF header |
-| Tool execution, sandbox, egress, job creation | Not created (M8, M9, M10, M21). The worker of M7 claims and supervises jobs, but its process runner and its source of rules, policy and approvals refuse, so it claims nothing that it could run |
+| Tool execution, sandbox, egress, job creation | The default process runner and scope-input source refuse operation. The [M8 candidate](#m8-candidate) is under qualification. Egress, tool adapters, and job creation belong to later milestones |
 | The domain packages of the finding, asset, report and AI modules, and the tables of the asset, finding, integration and AI slices (00008, 00010 to 00012) | Not created (M7 and later) |
 | OpenAPI generation | Not done. Gate G-openapi has not passed. The health routes are not in `docs/design/api/openapi.yaml` and the web client is hand-written |
 | Nonce Content-Security-Policy, login and bootstrap screens, design system | Not done (M13). Only `frame-ancestors 'none'` and three static headers are set |
 | Tailwind, shadcn/ui, TanStack Query, Zustand, form libraries, ESLint, Playwright | Not installed. They are listed in `tech.md` and enter with the milestone that needs them |
+
+## M8 candidate
+
+The candidate implements attempt authority and cleanup proofs, the container lifecycle coordinator, and durable journal and evidence metadata. The default worker runner continues to refuse execution.
+
+- Two inert rootless Podman containers on a reference Linux host showed distinct PID, IPC, UTS, mount, network, user, and cgroup namespaces. The same test on rootless Docker showed a shared user namespace. These results support evaluating Podman for the sandbox.
+- A disposable PostgreSQL 18 instance in Docker accepted the four application roles through a private Unix socket with peer authentication and applied the available migrations through `00021`. The documented developer provisioning uses the native per-user PostgreSQL cluster below. The Docker profile and persistence across restart are pending.
+- The Podman product adapter, `G-sandbox`, and `G-revoke` remain open. Milestone acceptance follows the [implementation plan](../../.kiro/specs/mvp/plan.md).
 
 ## Prerequisites
 

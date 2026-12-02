@@ -247,6 +247,24 @@ erDiagram
         uuid approval_use_id FK
         uuid decision_id FK
     }
+    job_attempt_authorities {
+        uuid attempt_id PK,FK
+        uuid job_id FK
+    }
+    job_attempt_proofs {
+        uuid attempt_id PK,FK
+        uuid job_id FK
+    }
+    container_attempt_journals {
+        uuid attempt_id PK,FK
+        uuid job_id FK
+    }
+    container_attempt_evidence {
+        text evidence_key PK
+        uuid evidence_item_id FK
+        uuid attempt_id FK
+        uuid job_id FK
+    }
     job_transitions {
         uuid id PK
         uuid job_id FK
@@ -307,6 +325,14 @@ erDiagram
     jobs ||--o{ job_attempts : "job_id"
     approval_uses |o--o{ job_attempts : "approval_use_id"
     policy_decisions ||--o{ job_attempts : "decision_id"
+    job_attempts ||--o| job_attempt_authorities : "attempt_id"
+    jobs ||--o{ job_attempt_authorities : "job_id"
+    job_attempt_authorities ||--o| job_attempt_proofs : "attempt_id"
+    jobs ||--o{ job_attempt_proofs : "job_id"
+    job_attempt_authorities ||--o| container_attempt_journals : "attempt_id"
+    jobs ||--o{ container_attempt_journals : "job_id"
+    job_attempt_authorities ||--o{ container_attempt_evidence : "attempt_id"
+    jobs ||--o{ container_attempt_evidence : "job_id"
     jobs ||--o{ job_transitions : "job_id"
     assessments ||--o{ target_validations : "assessment_id"
     scope_versions ||--o{ target_validations : "scope_version_id"
@@ -379,6 +405,20 @@ erDiagram
         uuid approval_use_id FK
         uuid decision_id FK
     }
+    job_attempt_authorities {
+        uuid attempt_id PK,FK
+        uuid job_id FK
+    }
+    job_attempt_proofs {
+        uuid attempt_id PK,FK
+        uuid job_id FK
+    }
+    container_attempt_evidence {
+        text evidence_key PK
+        uuid evidence_item_id FK
+        uuid attempt_id FK
+        uuid job_id FK
+    }
     evidence_items {
         uuid id PK
         uuid program_id FK
@@ -415,6 +455,7 @@ erDiagram
     jobs ||--o{ job_attempts : "job_id"
     jobs |o--o{ evidence_items : "job_id"
     job_attempts |o--o{ evidence_items : "attempt_id"
+    evidence_items ||--o| container_attempt_evidence : "evidence_item_id"
     targets |o--o{ evidence_items : "target_id"
     scope_versions |o--o{ scope_versions : "supersedes_version_id"
 ```
@@ -524,6 +565,14 @@ erDiagram
         uuid job_id FK
         uuid approval_use_id FK
         uuid decision_id FK
+    }
+    job_attempt_authorities {
+        uuid attempt_id PK,FK
+        uuid job_id FK
+    }
+    job_attempt_proofs {
+        uuid attempt_id PK,FK
+        uuid job_id FK
     }
     targets {
         uuid id PK

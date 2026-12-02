@@ -117,6 +117,9 @@ type Attempt struct {
 // AttemptUpdate changes an attempt. Zero fields stay as they are.
 type AttemptUpdate struct {
 	ID         string
+	JobID      string
+	ClaimEpoch int
+	Worker     string
 	State      job.AttemptState
 	ProcessRef string
 	ErrorClass string
@@ -201,10 +204,13 @@ type ScopeInputs interface {
 // names the operation by id: the runner loads nothing from a string that an AI
 // produced (security.md section 10).
 type LaunchSpec struct {
-	AttemptID   string
-	JobID       string
-	OperationID string
-	Epoch       int
+	AttemptID          string
+	JobID              string
+	OperationID        string
+	Epoch              int
+	Worker             string
+	RecoveryGeneration uint64
+	OperationDigest    [32]byte
 	// MaxDuration is the approved duration of the operation.
 	MaxDuration time.Duration
 	// Operation and Authorized are what the executor verifies before it starts a
@@ -213,12 +219,118 @@ type LaunchSpec struct {
 	Authorized scope.AuthorizedOperation
 }
 
+// BackendIdentity identifies an executor backend instance and generation.
+type BackendIdentity struct {
+	ID         string
+	Generation uint64
+}
+
+// BackendIdentityProvider is optionally implemented by an AttemptRunner to
+// expose the authoritative backend identity and generation for proof binding.
+type BackendIdentityProvider interface {
+	BackendIdentity() (BackendIdentity, bool)
+}
+
+// AttemptNoLaunchProof is a durable, owner-bound proof that a launch attempt
+// never dispatched any workload or created any owned resources.
+type AttemptNoLaunchProof struct {
+	JobID               string
+	AttemptID           string
+	ClaimEpoch          int
+	Worker              string
+	RecoveryGeneration  uint64
+	OperationDigest     [32]byte
+	BackendID           string
+	BackendGeneration   uint64
+	OperationID         string
+	NoEarlierSideEffect bool
+	ProofRef            string
+	ErrorClass          string
+}
+
+// NoLaunchProver is optionally implemented by a Start error when the backend
+// supplies attempt-wide no-launch proof. A bare error never proves no-launch.
+type NoLaunchProver interface {
+	NoLaunchProof() (AttemptNoLaunchProof, bool)
+}
+
+// TerminalCleanupReceipt is a durable, owner-bound proof that an attempt's
+// workload terminated (or never launched) and owned resources were cleaned up.
+type TerminalCleanupReceipt struct {
+	JobID              string
+	AttemptID          string
+	ClaimEpoch         int
+	Worker             string
+	RecoveryGeneration uint64
+	OperationDigest    [32]byte
+	BackendID          string
+	BackendGeneration  uint64
+	InstanceID         string
+	// InstanceBindingRef proves an instance was authoritatively bound to this
+	// attempt (required when !NoLaunch).
+	InstanceBindingRef string
+	NoLaunch           bool
+	// NoEarlierSideEffect proves no earlier operation created workload or
+	// resources (required when NoLaunch is true).
+	NoEarlierSideEffect  bool
+	OperationID          string
+	TerminationConfirmed bool
+	CleanupVerified      bool
+	EvidenceRef          string
+	ReceiptRef           string
+	ExitCode             *int
+	TimedOut             bool
+	RetryBlockReason     job.RetryBlockReason
+}
+
+// AttemptAuthorityRecord is the recorded authoritative binding of a launched
+// attempt, resolved independently of any runner receipt or current executor.
+type AttemptAuthorityRecord struct {
+	JobID              string
+	AttemptID          string
+	ClaimEpoch         int
+	Worker             string
+	RecoveryGeneration uint64
+	OperationDigest    [32]byte
+	BackendID          string
+	BackendGeneration  uint64
+	InstanceID         string
+}
+
+// AttemptProofStore is optionally implemented by a JobStore that persists
+// durable attempt authority bindings and validated terminal/no-launch receipts.
+// When absent (e.g. current M7 persistence prior to Stage 2B), recovery and
+// prior-attempt proof admission fail closed.
+type AttemptProofStore interface {
+	RecordAttemptAuthority(ctx context.Context, auth AttemptAuthorityRecord) error
+	AttemptAuthority(ctx context.Context, attemptID string) (AttemptAuthorityRecord, bool, error)
+	RecordAttemptProof(ctx context.Context, receipt TerminalCleanupReceipt) error
+	AttemptProof(ctx context.Context, attemptID string) (TerminalCleanupReceipt, bool, error)
+}
+
+// AttemptRecoveryRequest carries the recorded attempt authority for
+// owner-bound recovery reconciliation, including when ProcessRef is empty.
+type AttemptRecoveryRequest struct {
+	JobID              string
+	AttemptID          string
+	ClaimEpoch         int
+	Worker             string
+	RecoveryGeneration uint64
+	OperationID        string
+	OperationDigest    [32]byte
+	BackendID          string
+	BackendGeneration  uint64
+	ProcessRef         string
+}
+
 // ProcessExit is how a process ended.
 type ProcessExit struct {
 	Code     int
 	TimedOut bool
 	// Err is set when the process could not be waited for.
 	Err error
+	// Receipt carries the durable terminal cleanup receipt bound to the exit.
+	Receipt *TerminalCleanupReceipt
 }
 
 // Process is a started attempt.
@@ -229,6 +341,18 @@ type Process interface {
 	Done() <-chan ProcessExit
 	// Stop kills the process tree and returns only when it is confirmed gone.
 	Stop(ctx context.Context) error
+}
+
+// ProofProcess is optionally implemented by a Process that produces a durable
+// terminal cleanup receipt when stopped.
+type ProofProcess interface {
+	StopWithReceipt(ctx context.Context) (TerminalCleanupReceipt, error)
+}
+
+// TerminalReceiptProvider is optionally implemented by a Process that supplies
+// a durable terminal cleanup receipt after an exit event.
+type TerminalReceiptProvider interface {
+	TerminalReceipt(ctx context.Context) (TerminalCleanupReceipt, error)
 }
 
 // AttemptRunner starts and stops the process of an attempt. The sandbox
@@ -244,6 +368,30 @@ type AttemptRunner interface {
 	// record, and the runner then finds the tree by the attempt id. It returns
 	// true only when no process of the attempt exists.
 	Terminate(ctx context.Context, attemptID, ref string) (bool, error)
+}
+
+// AttemptOwnedInstance is the result of a scoped, read-only controller lookup
+// under the recorded attempt authority when ProcessRef was not persisted.
+type AttemptOwnedInstance struct {
+	JobID               string
+	AttemptID           string
+	ClaimEpoch          int
+	Worker              string
+	RecoveryGeneration  uint64
+	OperationDigest     [32]byte
+	BackendID           string
+	BackendGeneration   uint64
+	InstanceID          string
+	InstanceBindingRef  string
+	NoLaunch            bool
+	NoEarlierSideEffect bool
+}
+
+// ProofAttemptRunner is optionally implemented by an AttemptRunner that
+// resolves exact attempt ownership and performs owner-bound recovery cleanup.
+type ProofAttemptRunner interface {
+	LookupOwnedInstance(ctx context.Context, req AttemptRecoveryRequest) (AttemptOwnedInstance, error)
+	ReconcileAttempt(ctx context.Context, req AttemptRecoveryRequest) (TerminalCleanupReceipt, error)
 }
 
 // ErrSandboxUnavailable is what a runner returns when it cannot isolate an attempt.

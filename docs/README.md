@@ -1,6 +1,6 @@
 # Documentation
 
-MORN1NGST4R is in the design phase. The application code is the Phase 1 scaffold (a Go server skeleton with two health endpoints and a Next.js shell) the M1 scope package and the M2 policy and approval domain (actor, operation, approval and the decision function), which are pure domain packages that nothing calls yet. The documents below describe what the product must do, why the main decisions were made, and the design that the implementation will follow.
+MORN1NGST4R has merged M0–M7. The [development guide](development/getting-started.md) covers the current implementation and the M8 candidate. The documents below describe the product requirements, decision history, and technical design.
 
 ## Where to start
 
@@ -44,7 +44,7 @@ docs/
 
 ## Status words
 
-A requirement or decision described as designed, specified or proposed is not implemented. "Decided" means the owner decision records say so. "Proposed" is a recommendation that is not approved. The threat model uses the status "mitigated and tested" for no row, because nothing has been built.
+"Decided" records an approved decision. "Proposed" records a recommendation pending approval. Implementation and test evidence are recorded separately in the milestone plan and the cited test or feasibility records.
 
 ## Checks
 

@@ -11,6 +11,50 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const bindAttemptAuthorityInstance = `-- name: BindAttemptAuthorityInstance :execrows
+UPDATE morningstar.job_attempt_authorities
+SET instance_ref = $1::text, bound_at = now()
+WHERE attempt_id = $2::uuid
+  AND job_id = $3::uuid
+  AND claim_epoch = $4::integer
+  AND worker_instance = $5::text
+  AND recovery_generation = $6::bigint
+  AND operation_digest = $7::bytea
+  AND backend_key = $8::text
+  AND backend_generation = $9::bigint
+  AND instance_ref IS NULL
+`
+
+type BindAttemptAuthorityInstanceParams struct {
+	InstanceRef        string
+	AttemptID          pgtype.UUID
+	JobID              pgtype.UUID
+	ClaimEpoch         int32
+	Worker             string
+	RecoveryGeneration int64
+	OperationDigest    []byte
+	BackendKey         string
+	BackendGeneration  int64
+}
+
+func (q *Queries) BindAttemptAuthorityInstance(ctx context.Context, arg BindAttemptAuthorityInstanceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, bindAttemptAuthorityInstance,
+		arg.InstanceRef,
+		arg.AttemptID,
+		arg.JobID,
+		arg.ClaimEpoch,
+		arg.Worker,
+		arg.RecoveryGeneration,
+		arg.OperationDigest,
+		arg.BackendKey,
+		arg.BackendGeneration,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const cancelJobRow = `-- name: CancelJobRow :one
 UPDATE morningstar.jobs
 SET state = 'cancelled', control_state = $1::text, control_reason = coalesce($2::text, control_reason),
@@ -78,11 +122,35 @@ func (q *Queries) ClaimJobRow(ctx context.Context, arg ClaimJobRowParams) (int64
 
 const confirmAttemptTermination = `-- name: ConfirmAttemptTermination :execrows
 UPDATE morningstar.job_attempts SET termination_confirmed_at = now()
-WHERE id = $1::uuid AND termination_confirmed_at IS NULL
+WHERE id = $1::uuid
+  AND job_id = $2::uuid
+  AND claim_epoch = $3::integer
+  AND worker_instance = $4::text
+  AND termination_confirmed_at IS NULL
+  AND EXISTS (
+      SELECT 1 FROM morningstar.job_attempt_proofs p
+      JOIN morningstar.job_attempt_authorities a ON a.attempt_id = p.attempt_id
+      WHERE p.attempt_id = morningstar.job_attempts.id
+        AND a.job_id = morningstar.job_attempts.job_id
+        AND a.claim_epoch = morningstar.job_attempts.claim_epoch
+        AND a.worker_instance = morningstar.job_attempts.worker_instance
+  )
 `
 
-func (q *Queries) ConfirmAttemptTermination(ctx context.Context, attemptID pgtype.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, confirmAttemptTermination, attemptID)
+type ConfirmAttemptTerminationParams struct {
+	AttemptID  pgtype.UUID
+	JobID      pgtype.UUID
+	ClaimEpoch int32
+	Worker     string
+}
+
+func (q *Queries) ConfirmAttemptTermination(ctx context.Context, arg ConfirmAttemptTerminationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, confirmAttemptTermination,
+		arg.AttemptID,
+		arg.JobID,
+		arg.ClaimEpoch,
+		arg.Worker,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -98,6 +166,100 @@ func (q *Queries) CountRunningUnderApproval(ctx context.Context, dollar_1 pgtype
 	var n int32
 	err := row.Scan(&n)
 	return n, err
+}
+
+const getAttemptAuthority = `-- name: GetAttemptAuthority :one
+SELECT attempt_id::text AS attempt_id, job_id::text AS job_id, claim_epoch, worker_instance,
+       recovery_generation, operation_digest, backend_key, backend_generation,
+       coalesce(instance_ref, '')::text AS instance_ref
+FROM morningstar.job_attempt_authorities
+WHERE attempt_id = $1::uuid
+`
+
+type GetAttemptAuthorityRow struct {
+	AttemptID          string
+	JobID              string
+	ClaimEpoch         int32
+	WorkerInstance     string
+	RecoveryGeneration int64
+	OperationDigest    []byte
+	BackendKey         string
+	BackendGeneration  int64
+	InstanceRef        string
+}
+
+func (q *Queries) GetAttemptAuthority(ctx context.Context, attemptID pgtype.UUID) (GetAttemptAuthorityRow, error) {
+	row := q.db.QueryRow(ctx, getAttemptAuthority, attemptID)
+	var i GetAttemptAuthorityRow
+	err := row.Scan(
+		&i.AttemptID,
+		&i.JobID,
+		&i.ClaimEpoch,
+		&i.WorkerInstance,
+		&i.RecoveryGeneration,
+		&i.OperationDigest,
+		&i.BackendKey,
+		&i.BackendGeneration,
+		&i.InstanceRef,
+	)
+	return i, err
+}
+
+const getAttemptProof = `-- name: GetAttemptProof :one
+SELECT attempt_id::text AS attempt_id, job_id::text AS job_id, claim_epoch, worker_instance,
+       recovery_generation, operation_digest, backend_key, backend_generation,
+       coalesce(instance_ref, '')::text AS instance_ref, coalesce(instance_binding_ref, '')::text AS instance_binding_ref,
+       no_launch, no_earlier_side_effect, operation_key, coalesce(evidence_ref, '')::text AS evidence_ref,
+       receipt_ref, exit_code, timed_out, coalesce(retry_block_reason, '')::text AS retry_block_reason
+FROM morningstar.job_attempt_proofs
+WHERE attempt_id = $1::uuid
+`
+
+type GetAttemptProofRow struct {
+	AttemptID           string
+	JobID               string
+	ClaimEpoch          int32
+	WorkerInstance      string
+	RecoveryGeneration  int64
+	OperationDigest     []byte
+	BackendKey          string
+	BackendGeneration   int64
+	InstanceRef         string
+	InstanceBindingRef  string
+	NoLaunch            bool
+	NoEarlierSideEffect bool
+	OperationKey        string
+	EvidenceRef         string
+	ReceiptRef          string
+	ExitCode            *int32
+	TimedOut            bool
+	RetryBlockReason    string
+}
+
+func (q *Queries) GetAttemptProof(ctx context.Context, attemptID pgtype.UUID) (GetAttemptProofRow, error) {
+	row := q.db.QueryRow(ctx, getAttemptProof, attemptID)
+	var i GetAttemptProofRow
+	err := row.Scan(
+		&i.AttemptID,
+		&i.JobID,
+		&i.ClaimEpoch,
+		&i.WorkerInstance,
+		&i.RecoveryGeneration,
+		&i.OperationDigest,
+		&i.BackendKey,
+		&i.BackendGeneration,
+		&i.InstanceRef,
+		&i.InstanceBindingRef,
+		&i.NoLaunch,
+		&i.NoEarlierSideEffect,
+		&i.OperationKey,
+		&i.EvidenceRef,
+		&i.ReceiptRef,
+		&i.ExitCode,
+		&i.TimedOut,
+		&i.RetryBlockReason,
+	)
+	return i, err
 }
 
 const heartbeatJobRow = `-- name: HeartbeatJobRow :one
@@ -123,6 +285,115 @@ func (q *Queries) HeartbeatJobRow(ctx context.Context, arg HeartbeatJobRowParams
 	var control_state string
 	err := row.Scan(&control_state)
 	return control_state, err
+}
+
+const insertAttemptAuthority = `-- name: InsertAttemptAuthority :execrows
+INSERT INTO morningstar.job_attempt_authorities (
+    attempt_id, job_id, claim_epoch, worker_instance, recovery_generation,
+    operation_digest, backend_key, backend_generation, instance_ref, bound_at
+)
+VALUES (
+    $1::uuid, $2::uuid, $3::integer, $4::text,
+    $5::bigint, $6::bytea, $7::text,
+    $8::bigint, $9::text,
+    CASE WHEN $9::text IS NULL THEN NULL ELSE now() END
+)
+ON CONFLICT (attempt_id) DO NOTHING
+`
+
+type InsertAttemptAuthorityParams struct {
+	AttemptID          pgtype.UUID
+	JobID              pgtype.UUID
+	ClaimEpoch         int32
+	Worker             string
+	RecoveryGeneration int64
+	OperationDigest    []byte
+	BackendKey         string
+	BackendGeneration  int64
+	InstanceRef        *string
+}
+
+func (q *Queries) InsertAttemptAuthority(ctx context.Context, arg InsertAttemptAuthorityParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertAttemptAuthority,
+		arg.AttemptID,
+		arg.JobID,
+		arg.ClaimEpoch,
+		arg.Worker,
+		arg.RecoveryGeneration,
+		arg.OperationDigest,
+		arg.BackendKey,
+		arg.BackendGeneration,
+		arg.InstanceRef,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertAttemptProofIfAbsent = `-- name: InsertAttemptProofIfAbsent :execrows
+INSERT INTO morningstar.job_attempt_proofs (
+    attempt_id, job_id, claim_epoch, worker_instance, recovery_generation,
+    operation_digest, backend_key, backend_generation, instance_ref, instance_binding_ref,
+    no_launch, no_earlier_side_effect, operation_key, evidence_ref, receipt_ref, exit_code, timed_out, retry_block_reason
+)
+VALUES (
+    $1::uuid, $2::uuid, $3::integer, $4::text,
+    $5::bigint, $6::bytea, $7::text,
+    $8::bigint, $9::text, $10::text,
+    $11::boolean, $12::boolean, $13::text,
+    $14::text, $15::text, $16::integer, $17::boolean,
+    $18::text
+)
+ON CONFLICT (attempt_id) DO NOTHING
+`
+
+type InsertAttemptProofIfAbsentParams struct {
+	AttemptID           pgtype.UUID
+	JobID               pgtype.UUID
+	ClaimEpoch          int32
+	Worker              string
+	RecoveryGeneration  int64
+	OperationDigest     []byte
+	BackendKey          string
+	BackendGeneration   int64
+	InstanceRef         *string
+	InstanceBindingRef  *string
+	NoLaunch            bool
+	NoEarlierSideEffect bool
+	OperationKey        string
+	EvidenceRef         *string
+	ReceiptRef          string
+	ExitCode            *int32
+	TimedOut            bool
+	RetryBlockReason    *string
+}
+
+func (q *Queries) InsertAttemptProofIfAbsent(ctx context.Context, arg InsertAttemptProofIfAbsentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertAttemptProofIfAbsent,
+		arg.AttemptID,
+		arg.JobID,
+		arg.ClaimEpoch,
+		arg.Worker,
+		arg.RecoveryGeneration,
+		arg.OperationDigest,
+		arg.BackendKey,
+		arg.BackendGeneration,
+		arg.InstanceRef,
+		arg.InstanceBindingRef,
+		arg.NoLaunch,
+		arg.NoEarlierSideEffect,
+		arg.OperationKey,
+		arg.EvidenceRef,
+		arg.ReceiptRef,
+		arg.ExitCode,
+		arg.TimedOut,
+		arg.RetryBlockReason,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const insertJobAttempt = `-- name: InsertJobAttempt :exec
@@ -645,7 +916,22 @@ SET state = coalesce($1::text, state), process_group_ref = coalesce($2::text, pr
     error_class = coalesce($3::text, error_class), exit_code = coalesce($4::integer, exit_code),
     ended_at = CASE WHEN $5::boolean THEN now() ELSE ended_at END,
     termination_confirmed_at = CASE WHEN $6::boolean THEN now() ELSE termination_confirmed_at END
-WHERE id = $7::uuid AND state IN ('launching', 'running')
+WHERE id = $7::uuid
+  AND state IN ('launching', 'running')
+  AND ($8::uuid IS NULL OR job_id = $8::uuid)
+  AND ($9::integer = 0 OR claim_epoch = $9::integer)
+  AND ($10::text IS NULL OR worker_instance = $10::text)
+  AND (
+      NOT $6::boolean
+      OR EXISTS (
+          SELECT 1 FROM morningstar.job_attempt_proofs p
+          JOIN morningstar.job_attempt_authorities a ON a.attempt_id = p.attempt_id
+          WHERE p.attempt_id = morningstar.job_attempts.id
+            AND a.job_id = morningstar.job_attempts.job_id
+            AND a.claim_epoch = morningstar.job_attempts.claim_epoch
+            AND a.worker_instance = morningstar.job_attempts.worker_instance
+      )
+  )
 `
 
 type UpdateLiveAttemptParams struct {
@@ -656,6 +942,9 @@ type UpdateLiveAttemptParams struct {
 	Ended      bool
 	Confirmed  bool
 	AttemptID  pgtype.UUID
+	JobID      pgtype.UUID
+	ClaimEpoch int32
+	Worker     *string
 }
 
 func (q *Queries) UpdateLiveAttempt(ctx context.Context, arg UpdateLiveAttemptParams) (int64, error) {
@@ -667,6 +956,9 @@ func (q *Queries) UpdateLiveAttempt(ctx context.Context, arg UpdateLiveAttemptPa
 		arg.Ended,
 		arg.Confirmed,
 		arg.AttemptID,
+		arg.JobID,
+		arg.ClaimEpoch,
+		arg.Worker,
 	)
 	if err != nil {
 		return 0, err

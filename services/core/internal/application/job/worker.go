@@ -150,6 +150,8 @@ type Claim struct {
 	// UseID is the approval use of the job, empty for a job that needs none.
 	UseID string
 	Input outbound.ScopeInput
+	// Generation is the recovery generation under which this claim was taken.
+	Generation uint64
 }
 
 // ClaimNext claims the next ready job (E2). It returns ErrNothingToClaim when
@@ -221,7 +223,7 @@ func (w *Worker) ClaimNext(ctx context.Context) (*Claim, error) {
 				return err
 			}
 		}
-		claim = &Claim{Job: held, Fence: w.fence(held), UseID: useID, Input: res.Input}
+		claim = &Claim{Job: held, Fence: w.fence(held), UseID: useID, Input: res.Input, Generation: gen}
 		return nil
 	})
 	switch {
@@ -274,6 +276,22 @@ func (w *Worker) release(ctx context.Context, c *Claim, why string) {
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.Timing.StopTimeout)
 	defer cancel()
 	err := w.Tx.InTx(rctx, func(ctx context.Context) error {
+		cur, lerr := w.Store.Lock(ctx, c.Job.ID)
+		if lerr != nil {
+			return lerr
+		}
+		if cur.State != job.Running || cur.ClaimEpoch != c.Fence.Epoch || cur.LeaseOwner != c.Fence.Worker {
+			return ErrFenced
+		}
+		atts, aerr := w.Store.Attempts(ctx, c.Job.ID)
+		if aerr != nil {
+			return aerr
+		}
+		for i := range atts {
+			if atts[i].ClaimEpoch == c.Fence.Epoch {
+				return ErrFenced
+			}
+		}
 		return w.Store.Move(ctx, outbound.MoveJob{
 			JobID: c.Job.ID, From: job.Running, To: job.Queued, Epoch: c.Fence.Epoch, Worker: c.Fence.Worker, Reason: why, Actor: workerActor, AvailableAt: w.Now(),
 		})

@@ -210,3 +210,19 @@ Consider `morn-engineering` for project Go/Gin, Next.js/TypeScript, PostgreSQL, 
 
 The OpenCode-specific invocation and reporting requirements in section 10 apply to OpenCode. In Codex, report the skills whose instructions you actually read and followed, with a short reason where useful. Explicitly requested skills remain subject to higher-priority instructions. Skill selection never supplies owner approval or milestone authorization. Keep M8 BUILD unauthorized until explicitly approved by the owner. Apply project security, scope, data handling, and Git ownership throughout. Repository-root `skills/` contains product runtime skills and is outside this development catalog.
 
+## Antigravity skill routing
+
+In Google Antigravity sessions within this workspace, two project-local skills are mandatory for every prompt and must be loaded before substantive work:
+
+1. Read `.agents/skills/ponytail/SKILL.md` via `read_file`.
+2. Read `.agents/skills/caveman/SKILL.md` via `read_file`.
+3. Select and read any additional relevant skills from `.agents/skills/` via native automatic routing (for example: `systematic-debugging` for bug investigation, `test-driven-development` for implementation, `morn-defensive-review` for security review, `morn-engineering` for MORN1NGST4R engineering, `requesting-code-review` or `receiving-code-review` for code review, `verification-before-completion` before completion claims). Do not load unrelated skills.
+
+Do not wait for the user to name `ponytail` or `caveman`, and do not rely on catalog metadata alone. If either mandatory skill cannot be read, report the failure plainly and do not claim it is active.
+
+Role boundaries for the two mandatory skills:
+
+- `ponytail`: prefer the simplest complete solution, avoid over-engineering and unnecessary dependencies, and keep changes minimal; never cut validation, error handling, security controls, tests, or required verification evidence.
+- `caveman`: communicate clearly and directly with minimal jargon; never omit important facts, technical details, security evidence, or verification results. On deep security reviews, architecture audits, and formal reports, still load and read `caveman/SKILL.md`, but keep full technical precision without oversimplifying.
+
+This always-on policy is instruction-enforced through `AGENTS.md` (loaded unconditionally by Antigravity), not a deterministic runtime hook. Project hierarchy (D-63), `.kiro/steering/security.md`, owner approval gates, manual Git ownership, and M8 authorization boundaries always outrank all skills.
