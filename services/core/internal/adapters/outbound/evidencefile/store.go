@@ -47,7 +47,7 @@ type Store struct {
 	max  int64
 }
 
-var _ outbound.EvidenceStore = (*Store)(nil)
+var _ outbound.EvidencePublicationStore = (*Store)(nil)
 
 // New returns a Store for dir, which must be a clean absolute path. It creates
 // the directory with mode 0700 when it does not exist. It refuses a directory
@@ -90,6 +90,27 @@ func New(dir string, maxBytes int64) (*Store, error) {
 func (s *Store) Close() error { return s.root.Close() }
 
 func (s *Store) MaxBytes() int64 { return s.max }
+
+func (s *Store) WithPublicationLock(ctx context.Context, fn func() error) error {
+	dir, err := s.root.Open(".")
+	if err != nil {
+		return fmt.Errorf("evidencefile: open publication lock: %w", err)
+	}
+	defer dir.Close()
+	if err := posix.LockOpenFile(ctx, dir); err != nil {
+		return fmt.Errorf("evidencefile: lock publication: %w", err)
+	}
+	return fn()
+}
+
+// SyncPublication confirms the durability of the directory entry when a
+// retry adopts a file whose original publication was interrupted.
+func (s *Store) SyncPublication(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.syncDir()
+}
 
 func checkKey(key string) error {
 	if !keyPattern.MatchString(key) {

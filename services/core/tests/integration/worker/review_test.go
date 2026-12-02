@@ -201,7 +201,9 @@ func TestTheReaperAsksTheRunnerAboutAnAttemptWithoutAReference(t *testing.T) {
 	if got := r.jobState(f.JobID); got != "running/stop_failed/1/1" {
 		t.Fatalf("an unconfirmed tree must keep the job where it is: %s", got)
 	}
-	if len(r.runner.terminatedBy) != 1 || r.runner.terminatedBy[0] != act.Attempt.ID || r.runner.terminated[0] != "" {
+	// M8 Stage 2A/2B resolves the authoritative bound instance before issuing
+	// cleanup rather than calling blind empty-ref termination.
+	if len(r.runner.terminatedBy) != 1 || r.runner.terminatedBy[0] != act.Attempt.ID || r.runner.terminated[0] != "pgrp-1" {
 		t.Errorf("Terminate asked about %v by %v", r.runner.terminated, r.runner.terminatedBy)
 	}
 }

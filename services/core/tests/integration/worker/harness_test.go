@@ -400,6 +400,17 @@ func (i *scopeInputs) approval(ctx context.Context, id string, op operation.Oper
 	return a, nil
 }
 
+type fakeNoLaunchErr struct {
+	err   error
+	proof outbound.AttemptNoLaunchProof
+}
+
+func (e fakeNoLaunchErr) Error() string { return e.err.Error() }
+func (e fakeNoLaunchErr) Unwrap() error { return e.err }
+func (e fakeNoLaunchErr) NoLaunchProof() (outbound.AttemptNoLaunchProof, bool) {
+	return e.proof, true
+}
+
 // fakeRunner stands for the sandbox launcher of M8.
 type fakeRunner struct {
 	mu           sync.Mutex
@@ -419,6 +430,10 @@ type fakeRunner struct {
 
 func newRunner() *fakeRunner { return &fakeRunner{terminateOK: true} }
 
+func (f *fakeRunner) BackendIdentity() (outbound.BackendIdentity, bool) {
+	return outbound.BackendIdentity{ID: "fake-integration-backend", Generation: 1}, true
+}
+
 func (f *fakeRunner) Preflight(context.Context, outbound.LaunchSpec) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -429,7 +444,22 @@ func (f *fakeRunner) Start(_ context.Context, s outbound.LaunchSpec) (outbound.P
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.startErr != nil {
-		return nil, f.startErr
+		return nil, fakeNoLaunchErr{
+			err: f.startErr,
+			proof: outbound.AttemptNoLaunchProof{
+				JobID:               s.JobID,
+				AttemptID:           s.AttemptID,
+				ClaimEpoch:          s.Epoch,
+				Worker:              s.Worker,
+				RecoveryGeneration:  s.RecoveryGeneration,
+				OperationDigest:     s.OperationDigest,
+				BackendID:           "fake-integration-backend",
+				BackendGeneration:   1,
+				OperationID:         "fake-nl-" + s.AttemptID,
+				NoEarlierSideEffect: true,
+				ProofRef:            "fake-nl-proof-" + s.AttemptID,
+			},
+		}
 	}
 	f.n++
 	p := &fakeProc{ref: "pgrp-" + strconv.Itoa(f.n), spec: s, done: make(chan outbound.ProcessExit, 1), runner: f}
@@ -449,6 +479,76 @@ func (f *fakeRunner) Terminate(ctx context.Context, attemptID, ref string) (bool
 		return false, ctx.Err()
 	}
 	return ok, nil
+}
+
+func (f *fakeRunner) findOwned(req outbound.AttemptRecoveryRequest) (*fakeProc, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, p := range f.started {
+		if p.spec.AttemptID != req.AttemptID {
+			continue
+		}
+		if p.spec.JobID != req.JobID || p.spec.Epoch != req.ClaimEpoch || p.spec.Worker != req.Worker ||
+			p.spec.RecoveryGeneration != req.RecoveryGeneration || p.spec.OperationDigest != req.OperationDigest {
+			return nil, errors.New("fake instance authority mismatch")
+		}
+		if req.ProcessRef != "" && p.ref != req.ProcessRef {
+			return nil, errors.New("fake instance binding mismatch")
+		}
+		return p, nil
+	}
+	return nil, errors.New("fake instance binding not found")
+}
+
+func (f *fakeRunner) LookupOwnedInstance(_ context.Context, req outbound.AttemptRecoveryRequest) (outbound.AttemptOwnedInstance, error) {
+	owned, err := f.findOwned(req)
+	if err != nil {
+		return outbound.AttemptOwnedInstance{}, err
+	}
+	return outbound.AttemptOwnedInstance{
+		JobID:              req.JobID,
+		AttemptID:          req.AttemptID,
+		ClaimEpoch:         req.ClaimEpoch,
+		Worker:             req.Worker,
+		RecoveryGeneration: req.RecoveryGeneration,
+		OperationDigest:    req.OperationDigest,
+		BackendID:          req.BackendID,
+		BackendGeneration:  req.BackendGeneration,
+		InstanceID:         owned.ref,
+		InstanceBindingRef: "fake-bind-" + req.AttemptID,
+	}, nil
+}
+
+func (f *fakeRunner) ReconcileAttempt(ctx context.Context, req outbound.AttemptRecoveryRequest) (outbound.TerminalCleanupReceipt, error) {
+	// Verify exact owned instance BEFORE calling the fake termination method.
+	owned, err := f.findOwned(req)
+	if err != nil {
+		return outbound.TerminalCleanupReceipt{}, err
+	}
+	ok, err := f.Terminate(ctx, req.AttemptID, owned.ref)
+	if err != nil {
+		return outbound.TerminalCleanupReceipt{}, err
+	}
+	if !ok {
+		return outbound.TerminalCleanupReceipt{}, errors.New("fake termination unconfirmed")
+	}
+	return outbound.TerminalCleanupReceipt{
+		JobID:                req.JobID,
+		AttemptID:            req.AttemptID,
+		ClaimEpoch:           req.ClaimEpoch,
+		Worker:               req.Worker,
+		RecoveryGeneration:   req.RecoveryGeneration,
+		OperationDigest:      req.OperationDigest,
+		BackendID:            req.BackendID,
+		BackendGeneration:    req.BackendGeneration,
+		InstanceID:           owned.ref,
+		InstanceBindingRef:   "fake-bind-" + req.AttemptID,
+		OperationID:          "fake-rec-" + req.AttemptID,
+		TerminationConfirmed: true,
+		CleanupVerified:      true,
+		EvidenceRef:          "fake-ev-" + req.AttemptID,
+		ReceiptRef:           "fake-rcpt-" + req.AttemptID,
+	}, nil
 }
 
 func (f *fakeRunner) set(mod func(*fakeRunner)) {
@@ -501,7 +601,45 @@ func (p *fakeProc) Stop(ctx context.Context) error {
 	return nil
 }
 
-func (p *fakeProc) exit(code int) { p.done <- outbound.ProcessExit{Code: code} }
+func (p *fakeProc) StopWithReceipt(ctx context.Context) (outbound.TerminalCleanupReceipt, error) {
+	if err := p.Stop(ctx); err != nil {
+		return outbound.TerminalCleanupReceipt{}, err
+	}
+	return p.receipt(143, false), nil
+}
+
+func (p *fakeProc) receipt(code int, timedOut bool) outbound.TerminalCleanupReceipt {
+	c := code
+	return outbound.TerminalCleanupReceipt{
+		JobID:                p.spec.JobID,
+		AttemptID:            p.spec.AttemptID,
+		ClaimEpoch:           p.spec.Epoch,
+		Worker:               p.spec.Worker,
+		RecoveryGeneration:   p.spec.RecoveryGeneration,
+		OperationDigest:      p.spec.OperationDigest,
+		BackendID:            "fake-integration-backend",
+		BackendGeneration:    1,
+		InstanceID:           p.ref,
+		InstanceBindingRef:   "fake-bind-" + p.spec.AttemptID,
+		OperationID:          "fake-term-" + p.spec.AttemptID,
+		TerminationConfirmed: true,
+		CleanupVerified:      true,
+		EvidenceRef:          "fake-ev-" + p.spec.AttemptID,
+		ReceiptRef:           "fake-rcpt-" + p.spec.AttemptID,
+		ExitCode:             &c,
+		TimedOut:             timedOut,
+	}
+}
+
+func (p *fakeProc) exit(code int) {
+	r := p.receipt(code, false)
+	p.done <- outbound.ProcessExit{Code: code, Receipt: &r}
+}
+
+func (p *fakeProc) timeout() {
+	r := p.receipt(124, true)
+	p.done <- outbound.ProcessExit{Code: 124, TimedOut: true, Receipt: &r}
+}
 
 // until polls cond for up to d.
 func until(t *testing.T, d time.Duration, what string, cond func() bool) {

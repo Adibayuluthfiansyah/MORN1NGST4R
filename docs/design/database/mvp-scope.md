@@ -1,17 +1,17 @@
 # Database scope and complexity
 
-Status: design proposal. The model has 59 tables and 631 columns. The count was not reduced. Each table is classified so that nobody implements all of them in M1 or M3 by default, and so that merging decisions are visible. A classification is not an instruction to merge or drop anything.
+Status: design proposal. The model has 63 tables and 712 columns. The count was not reduced. Each table is classified so that nobody implements all of them in M1 or M3 by default, and so that merging decisions are visible. A classification is not an instruction to merge or drop anything.
 
 ## Classes
 
 | Class | Meaning | Tables |
 | --- | --- | --- |
 | MVP | Required for MVP | 9 |
-| SEC | Required for a security invariant | 33 |
+| SEC | Required for a security invariant | 37 |
 | LATER | Required by a later milestone (M20 or later) | 9 |
 | DEF | Deferred | 1 |
 | CONS | Candidate for consolidation | 7 |
-| **Total** | | **59** |
+| **Total** | | **63** |
 
 Properties column: A auditability, Z authorization, I integrity, C concurrency. Precedence: DEF, then SEC, then CONS, then LATER (first needed in M20 or later), then MVP. A table in class CONS is still implemented unless the owner decides to merge it, because each one keeps a property listed in its reason.
 
@@ -48,6 +48,10 @@ Properties column: A auditability, Z authorization, I integrity, C concurrency. 
 | `jobs` | execution | SEC | M7 | FR-JOB-001 | AZC | Persistent job with lease, fencing and control state (P-36, DB-12). |
 | `approval_uses` | authorization | SEC | M7 | FR-APPROVAL-002 | ZC | One consumed use per approval and job (D-30, D-55). The concurrency constraint lives here. |
 | `job_attempts` | execution | SEC | M7 | FR-JOB-001, FR-APPROVAL-002 | AZC | Launch accounting and confirmed termination (D-49, D-64 choice 12). |
+| `job_attempt_authorities` | execution | SEC | M8 | FR-JOB-001, FR-APPROVAL-002 | AZIC | Durable attempt authority binding independent of runner receipts (M8 Stage 2B). |
+| `job_attempt_proofs` | execution | SEC | M8 | FR-JOB-001, FR-APPROVAL-002 | AZIC | Append-only durable terminal/no-launch cleanup proofs required before confirmation (M8 Stage 2B). |
+| `container_attempt_journals` | execution | SEC | M8 | FR-JOB-001, FR-APPROVAL-002 | AZIC | Durable CAS-versioned container attempt journal bound to 00020 authority (M8 A5-2). |
+| `container_attempt_evidence` | execution | SEC | M8 | FR-EVID-001, FR-JOB-001 | AZIC | Append-only idempotent container evidence metadata linking logical keys to evidence_items (D-62, M8 A5-2). |
 | `job_transitions` | execution | MVP | M7 | FR-JOB-001 | AC | Legal-pair history of job state and control state. |
 | `audit_events` | audit | SEC | M5 | FR-AUDIT-001 | A | Append-only audit trail (SEC 13). |
 | `system_alerts` | audit | SEC | M5 | FR-AUDIT-001 | A | Persistent alert when audit retries are exhausted keeps new operations denied (D-48). |

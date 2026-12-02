@@ -16,15 +16,16 @@ import (
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/ports/outbound"
 )
 
-// Jobs implements outbound.JobStore and outbound.PolicyDecisions. The database
-// Jobs implements outbound.JobStore and outbound.PolicyDecisions. The database
-// rules of the lifecycle (migration 00018)
-// back every statement, so a defect here cannot break the state machine.
+// Jobs implements outbound.JobStore, outbound.AttemptProofStore and
+// outbound.PolicyDecisions. The database rules of the lifecycle (migrations
+// 00018 and 00020) back every statement, so a defect here cannot break the
+// state machine or confirm termination without durable proof.
 type Jobs struct{ base }
 
 var (
-	_ outbound.JobStore        = Jobs{}
-	_ outbound.PolicyDecisions = Jobs{}
+	_ outbound.JobStore          = Jobs{}
+	_ outbound.AttemptProofStore = Jobs{}
+	_ outbound.PolicyDecisions   = Jobs{}
 )
 
 func NewJobs(pool *pgxpool.Pool) Jobs { return Jobs{base{pool}} }
@@ -295,34 +296,315 @@ func (s Jobs) AddAttempt(ctx context.Context, a outbound.NewAttempt) (outbound.A
 	return outbound.Attempt{ID: a.ID, JobID: a.Fence.JobID, No: int(n), ClaimEpoch: a.Fence.Epoch, State: job.AttemptLaunching, Worker: a.Fence.Worker}, nil
 }
 
+func (s Jobs) lockParentJobForChildUpdate(ctx context.Context, jid pgtype.UUID, aid pgtype.UUID) error {
+	db := Querier(ctx, s.pool)
+	if jid.Valid {
+		_, err := db.Exec(ctx, `SELECT 1 FROM morningstar.jobs WHERE id = $1 FOR NO KEY UPDATE`, jid)
+		return err
+	}
+	_, err := db.Exec(ctx, `SELECT 1 FROM morningstar.jobs WHERE id = (SELECT job_id FROM morningstar.job_attempts WHERE id = $1) FOR NO KEY UPDATE`, aid)
+	return err
+}
+
 func (s Jobs) UpdateAttempt(ctx context.Context, u outbound.AttemptUpdate) error {
 	id, err := uuidOf(u.ID)
 	if err != nil {
 		return err
 	}
-	q := s.q(ctx)
-	var n int64
 	if u.State == "" && u.ProcessRef == "" && u.ErrorClass == "" && u.ExitCode == nil && !u.End && u.ConfirmTermination {
-		// The termination of a lost attempt is confirmed after the state changed.
-		n, err = q.ConfirmAttemptTermination(ctx, id)
-	} else {
-		var code *int32
-		if u.ExitCode != nil {
-			c := int32(*u.ExitCode)
-			code = &c
+		if u.JobID == "" || u.ClaimEpoch < 1 || u.Worker == "" {
+			return errors.New("persistence: termination confirmation needs a job id, claim epoch and worker")
 		}
-		n, err = q.UpdateLiveAttempt(ctx, sqlcgen.UpdateLiveAttemptParams{
-			State: textPtr(string(u.State)), ProcessRef: textPtr(u.ProcessRef), ErrorClass: textPtr(u.ErrorClass), ExitCode: code,
-			Ended: u.End, Confirmed: u.ConfirmTermination, AttemptID: id,
+	} else if u.ConfirmTermination && (u.JobID == "" || u.ClaimEpoch < 1 || u.Worker == "") {
+		return errors.New("persistence: termination confirmation needs a job id, claim epoch and worker")
+	}
+	jid, err := uuidOrNull(u.JobID)
+	if err != nil {
+		return err
+	}
+	return NewTransactor(s.pool).InTx(ctx, func(ctx context.Context) error {
+		if err := s.lockParentJobForChildUpdate(ctx, jid, id); err != nil {
+			return wrap("lock parent job for attempt update", err)
+		}
+		q := s.q(ctx)
+		var n int64
+		var qerr error
+		if u.State == "" && u.ProcessRef == "" && u.ErrorClass == "" && u.ExitCode == nil && !u.End && u.ConfirmTermination {
+			n, qerr = q.ConfirmAttemptTermination(ctx, sqlcgen.ConfirmAttemptTerminationParams{
+				AttemptID:  id,
+				JobID:      jid,
+				ClaimEpoch: int32(u.ClaimEpoch),
+				Worker:     u.Worker,
+			})
+		} else {
+			var code *int32
+			if u.ExitCode != nil {
+				c := int32(*u.ExitCode)
+				code = &c
+			}
+			n, qerr = q.UpdateLiveAttempt(ctx, sqlcgen.UpdateLiveAttemptParams{
+				State: textPtr(string(u.State)), ProcessRef: textPtr(u.ProcessRef), ErrorClass: textPtr(u.ErrorClass), ExitCode: code,
+				Ended: u.End, Confirmed: u.ConfirmTermination, AttemptID: id,
+				JobID: jid, ClaimEpoch: int32(u.ClaimEpoch), Worker: textPtr(u.Worker),
+			})
+		}
+		if qerr != nil {
+			return wrap("update an attempt", qerr)
+		}
+		if n != 1 {
+			return outbound.ErrStaleClaim
+		}
+		return nil
+	})
+}
+
+func (s Jobs) RecordAttemptAuthority(ctx context.Context, auth outbound.AttemptAuthorityRecord) error {
+	aid, err := uuidOf(auth.AttemptID)
+	if err != nil {
+		return err
+	}
+	jid, err := uuidOf(auth.JobID)
+	if err != nil {
+		return err
+	}
+	if auth.ClaimEpoch < 1 || auth.Worker == "" || auth.RecoveryGeneration < 1 || auth.BackendID == "" || auth.BackendGeneration < 1 {
+		return errors.New("persistence: incomplete attempt authority")
+	}
+	return NewTransactor(s.pool).InTx(ctx, func(ctx context.Context) error {
+		if err := s.lockParentJobForChildUpdate(ctx, jid, aid); err != nil {
+			return wrap("lock parent job for attempt authority", err)
+		}
+		q := s.q(ctx)
+		if auth.InstanceID != "" {
+			n, err := q.BindAttemptAuthorityInstance(ctx, sqlcgen.BindAttemptAuthorityInstanceParams{
+				InstanceRef:        auth.InstanceID,
+				AttemptID:          aid,
+				JobID:              jid,
+				ClaimEpoch:         int32(auth.ClaimEpoch),
+				Worker:             auth.Worker,
+				RecoveryGeneration: int64(auth.RecoveryGeneration),
+				OperationDigest:    auth.OperationDigest[:],
+				BackendKey:         auth.BackendID,
+				BackendGeneration:  int64(auth.BackendGeneration),
+			})
+			if err != nil {
+				return wrap("bind attempt authority instance", err)
+			}
+			if n == 1 {
+				return nil
+			}
+			existing, ok, err := s.AttemptAuthority(ctx, auth.AttemptID)
+			if err != nil {
+				return err
+			}
+			if ok {
+				if sameAttemptAuthority(existing, auth) {
+					return nil
+				}
+				return errors.New("persistence: conflicting attempt authority binding")
+			}
+		}
+		n, err := q.InsertAttemptAuthority(ctx, sqlcgen.InsertAttemptAuthorityParams{
+			AttemptID:          aid,
+			JobID:              jid,
+			ClaimEpoch:         int32(auth.ClaimEpoch),
+			Worker:             auth.Worker,
+			RecoveryGeneration: int64(auth.RecoveryGeneration),
+			OperationDigest:    auth.OperationDigest[:],
+			BackendKey:         auth.BackendID,
+			BackendGeneration:  int64(auth.BackendGeneration),
+			InstanceRef:        textPtr(auth.InstanceID),
 		})
+		if err != nil {
+			return wrap("record attempt authority", err)
+		}
+		if n == 1 {
+			return nil
+		}
+		existing, ok, err := s.AttemptAuthority(ctx, auth.AttemptID)
+		if err != nil {
+			return err
+		}
+		if ok && sameAttemptAuthority(existing, auth) {
+			return nil
+		}
+		return errors.New("persistence: conflicting attempt authority")
+	})
+}
+
+func (s Jobs) AttemptAuthority(ctx context.Context, attemptID string) (outbound.AttemptAuthorityRecord, bool, error) {
+	aid, err := uuidOf(attemptID)
+	if err != nil {
+		return outbound.AttemptAuthorityRecord{}, false, err
+	}
+	row, err := s.q(ctx).GetAttemptAuthority(ctx, aid)
+	if noRows(err) {
+		return outbound.AttemptAuthorityRecord{}, false, nil
 	}
 	if err != nil {
-		return wrap("update an attempt", err)
+		return outbound.AttemptAuthorityRecord{}, false, wrap("read attempt authority", err)
 	}
-	if n != 1 {
-		return outbound.ErrStaleClaim
+	if len(row.OperationDigest) != 32 {
+		return outbound.AttemptAuthorityRecord{}, false, errors.New("persistence: corrupt attempt authority operation digest")
 	}
-	return nil
+	var digest [32]byte
+	copy(digest[:], row.OperationDigest)
+	return outbound.AttemptAuthorityRecord{
+		JobID:              row.JobID,
+		AttemptID:          row.AttemptID,
+		ClaimEpoch:         int(row.ClaimEpoch),
+		Worker:             row.WorkerInstance,
+		RecoveryGeneration: uint64(row.RecoveryGeneration),
+		OperationDigest:    digest,
+		BackendID:          row.BackendKey,
+		BackendGeneration:  uint64(row.BackendGeneration),
+		InstanceID:         row.InstanceRef,
+	}, true, nil
+}
+
+func (s Jobs) RecordAttemptProof(ctx context.Context, receipt outbound.TerminalCleanupReceipt) error {
+	aid, err := uuidOf(receipt.AttemptID)
+	if err != nil {
+		return err
+	}
+	jid, err := uuidOf(receipt.JobID)
+	if err != nil {
+		return err
+	}
+	if !receipt.TerminationConfirmed || !receipt.CleanupVerified {
+		return errors.New("persistence: attempt proof requires confirmed termination and verified cleanup")
+	}
+	if receipt.ClaimEpoch < 1 || receipt.Worker == "" || receipt.RecoveryGeneration < 1 ||
+		receipt.BackendID == "" || receipt.BackendGeneration < 1 || receipt.OperationID == "" || receipt.ReceiptRef == "" {
+		return errors.New("persistence: incomplete attempt proof receipt")
+	}
+	var code *int32
+	if receipt.ExitCode != nil {
+		c := int32(*receipt.ExitCode)
+		code = &c
+	}
+	n, err := s.q(ctx).InsertAttemptProofIfAbsent(ctx, sqlcgen.InsertAttemptProofIfAbsentParams{
+		AttemptID:           aid,
+		JobID:               jid,
+		ClaimEpoch:          int32(receipt.ClaimEpoch),
+		Worker:              receipt.Worker,
+		RecoveryGeneration:  int64(receipt.RecoveryGeneration),
+		OperationDigest:     receipt.OperationDigest[:],
+		BackendKey:          receipt.BackendID,
+		BackendGeneration:   int64(receipt.BackendGeneration),
+		InstanceRef:         textPtr(receipt.InstanceID),
+		InstanceBindingRef:  textPtr(receipt.InstanceBindingRef),
+		NoLaunch:            receipt.NoLaunch,
+		NoEarlierSideEffect: receipt.NoEarlierSideEffect,
+		OperationKey:        receipt.OperationID,
+		EvidenceRef:         textPtr(receipt.EvidenceRef),
+		ReceiptRef:          receipt.ReceiptRef,
+		ExitCode:            code,
+		TimedOut:            receipt.TimedOut,
+		RetryBlockReason:    nullText(string(receipt.RetryBlockReason)),
+	})
+	if err != nil {
+		return wrap("record attempt proof", err)
+	}
+	if n == 1 {
+		return nil
+	}
+	existing, ok, err := s.AttemptProof(ctx, receipt.AttemptID)
+	if err != nil {
+		return err
+	}
+	if ok && sameAttemptProof(existing, receipt) {
+		return nil
+	}
+	return errors.New("persistence: conflicting attempt proof for attempt")
+}
+
+func (s Jobs) AttemptProof(ctx context.Context, attemptID string) (outbound.TerminalCleanupReceipt, bool, error) {
+	aid, err := uuidOf(attemptID)
+	if err != nil {
+		return outbound.TerminalCleanupReceipt{}, false, err
+	}
+	row, err := s.q(ctx).GetAttemptProof(ctx, aid)
+	if noRows(err) {
+		return outbound.TerminalCleanupReceipt{}, false, nil
+	}
+	if err != nil {
+		return outbound.TerminalCleanupReceipt{}, false, wrap("read attempt proof", err)
+	}
+	if len(row.OperationDigest) != 32 {
+		return outbound.TerminalCleanupReceipt{}, false, errors.New("persistence: corrupt attempt proof operation digest")
+	}
+	var digest [32]byte
+	copy(digest[:], row.OperationDigest)
+	var code *int
+	if row.ExitCode != nil {
+		c := int(*row.ExitCode)
+		code = &c
+	}
+	return outbound.TerminalCleanupReceipt{
+		JobID:                row.JobID,
+		AttemptID:            row.AttemptID,
+		ClaimEpoch:           int(row.ClaimEpoch),
+		Worker:               row.WorkerInstance,
+		RecoveryGeneration:   uint64(row.RecoveryGeneration),
+		OperationDigest:      digest,
+		BackendID:            row.BackendKey,
+		BackendGeneration:    uint64(row.BackendGeneration),
+		InstanceID:           row.InstanceRef,
+		InstanceBindingRef:   row.InstanceBindingRef,
+		NoLaunch:             row.NoLaunch,
+		NoEarlierSideEffect:  row.NoEarlierSideEffect,
+		OperationID:          row.OperationKey,
+		TerminationConfirmed: true,
+		CleanupVerified:      true,
+		EvidenceRef:          row.EvidenceRef,
+		ReceiptRef:           row.ReceiptRef,
+		ExitCode:             code,
+		TimedOut:             row.TimedOut,
+		RetryBlockReason:     job.RetryBlockReason(row.RetryBlockReason),
+	}, true, nil
+}
+
+func sameAttemptAuthority(a, b outbound.AttemptAuthorityRecord) bool {
+	return a.JobID == b.JobID &&
+		a.AttemptID == b.AttemptID &&
+		a.ClaimEpoch == b.ClaimEpoch &&
+		a.Worker == b.Worker &&
+		a.RecoveryGeneration == b.RecoveryGeneration &&
+		a.OperationDigest == b.OperationDigest &&
+		a.BackendID == b.BackendID &&
+		a.BackendGeneration == b.BackendGeneration &&
+		a.InstanceID == b.InstanceID
+}
+
+func sameAttemptProof(a, b outbound.TerminalCleanupReceipt) bool {
+	return a.JobID == b.JobID &&
+		a.AttemptID == b.AttemptID &&
+		a.ClaimEpoch == b.ClaimEpoch &&
+		a.Worker == b.Worker &&
+		a.RecoveryGeneration == b.RecoveryGeneration &&
+		a.OperationDigest == b.OperationDigest &&
+		a.BackendID == b.BackendID &&
+		a.BackendGeneration == b.BackendGeneration &&
+		a.InstanceID == b.InstanceID &&
+		a.InstanceBindingRef == b.InstanceBindingRef &&
+		a.NoLaunch == b.NoLaunch &&
+		a.NoEarlierSideEffect == b.NoEarlierSideEffect &&
+		a.OperationID == b.OperationID &&
+		a.TerminationConfirmed == b.TerminationConfirmed &&
+		a.CleanupVerified == b.CleanupVerified &&
+		a.EvidenceRef == b.EvidenceRef &&
+		a.ReceiptRef == b.ReceiptRef &&
+		a.TimedOut == b.TimedOut &&
+		a.RetryBlockReason == b.RetryBlockReason &&
+		sameIntPtr(a.ExitCode, b.ExitCode)
+}
+
+func sameIntPtr(a, b *int) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 func (s Jobs) Attempts(ctx context.Context, jobID string) ([]outbound.Attempt, error) {

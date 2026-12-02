@@ -14,9 +14,12 @@ import (
 
 // Active is a launched attempt that this worker supervises.
 type Active struct {
-	Claim   *Claim
-	Attempt outbound.Attempt
-	Process outbound.Process
+	Claim           *Claim
+	Attempt         outbound.Attempt
+	Process         outbound.Process
+	OperationDigest [32]byte
+	Backend         outbound.BackendIdentity
+	HasBackend      bool
 }
 
 // Launch decides at E3, refuses before an attempt exists when the sandbox
@@ -25,6 +28,9 @@ type Active struct {
 // ended during the launch (a denial, a refused preflight or a failed spawn), and
 // ErrFenced when the claim is no longer current.
 func (w *Worker) Launch(ctx context.Context, c *Claim) (*Active, error) {
+	if c == nil || c.Generation == 0 || c.Fence.JobID == "" || c.Fence.JobID != c.Job.ID || c.Fence.Epoch < 1 || c.Fence.Worker == "" {
+		return nil, ErrFenced
+	}
 	if err := w.Audit.Gate(ctx); err != nil {
 		w.release(ctx, c, "audit_degraded")
 		return nil, err
@@ -45,7 +51,7 @@ func (w *Worker) Launch(ctx context.Context, c *Claim) (*Active, error) {
 		if res, err = w.Evaluator.Evaluate(ctx, req); err != nil {
 			return err
 		}
-		if res.Allowed() {
+		if res.Allowed() && req.PreviousTreeConfirmed {
 			return nil
 		}
 		denied = true
@@ -63,20 +69,44 @@ func (w *Worker) Launch(ctx context.Context, c *Claim) (*Active, error) {
 		return nil, nil
 	}
 
+	gen := c.Generation
+	opDigest := c.Input.Operation.Hash()
 	spec := outbound.LaunchSpec{
 		AttemptID: w.NewID(), JobID: c.Job.ID, OperationID: c.Job.OperationID, Epoch: c.Fence.Epoch,
+		Worker: c.Fence.Worker, RecoveryGeneration: gen, OperationDigest: opDigest,
 		MaxDuration: c.Input.Operation.Limits().MaxDuration, Operation: c.Input.Operation, Authorized: res.Verdict.Authorized,
 	}
 	if err := w.Runner.Preflight(ctx, spec); err != nil {
 		return nil, w.failClaimed(ctx, c, res.DecisionID, job.FailureSandboxRefused)
 	}
+	ps, perr := w.proofStore()
+	if perr != nil {
+		return nil, w.failClaimed(ctx, c, res.DecisionID, job.FailureSandboxRefused)
+	}
+	backend, berr := w.currentBackend()
+	if berr != nil {
+		return nil, w.failClaimed(ctx, c, res.DecisionID, job.FailureSandboxRefused)
+	}
 
-	var attempt outbound.Attempt
+	var (
+		attempt outbound.Attempt
+		authRec outbound.AttemptAuthorityRecord
+	)
 	err = w.Tx.InTx(ctx, func(ctx context.Context) error {
+		cur, lerr := w.Store.Lock(ctx, c.Job.ID)
+		if lerr != nil {
+			return lerr
+		}
+		if ferr := w.checkLiveFence(cur, c); ferr != nil {
+			return ferr
+		}
+		if cur.Control != job.ControlNone {
+			return ErrFenced
+		}
 		if c.Job.Risk.NeedsApproval() {
 			if err := w.Uses.CheckLaunch(ctx, outbound.LaunchCheck{
-				ApprovalID: c.Job.ApprovalID, JobID: c.Job.ID, Generation: w.generation(), ClaimEpoch: c.Fence.Epoch,
-				Binding: bindingOf(c.Input), Operation: c.Input.Operation.Hash(),
+				ApprovalID: c.Job.ApprovalID, JobID: c.Job.ID, Generation: gen, ClaimEpoch: c.Fence.Epoch,
+				Binding: bindingOf(c.Input), Operation: opDigest,
 			}); err != nil {
 				return err
 			}
@@ -86,60 +116,259 @@ func (w *Worker) Launch(ctx context.Context, c *Claim) (*Active, error) {
 		if err != nil {
 			return err
 		}
+		authRec = outbound.AttemptAuthorityRecord{
+			JobID: c.Job.ID, AttemptID: attempt.ID, ClaimEpoch: c.Fence.Epoch, Worker: c.Fence.Worker,
+			RecoveryGeneration: gen, OperationDigest: opDigest, BackendID: backend.ID, BackendGeneration: backend.Generation,
+		}
+		if err := ps.RecordAttemptAuthority(ctx, authRec); err != nil {
+			return err
+		}
 		launched := c.Job
 		launched.Attempts = attempt.No
 		return w.require(ctx, "job.launched", launched, res.DecisionID, map[string]any{"attempt": attempt.No, "epoch": c.Fence.Epoch})
 	})
-	switch {
-	case errors.Is(err, ErrFenced):
-		// A stop request refuses the attempt too (the counter is raised only while
-		// the control is none). No process exists, so the stop is confirmed here.
-		stopped, serr := w.cancelStopped(ctx, c)
-		if serr != nil {
-			return nil, serr
+	if err != nil {
+		// Verify under the job lock whether the intent transaction actually
+		// committed (e.g. lost commit acknowledgement) before any rollback
+		// release or stop confirmation.
+		var (
+			intentCommitted bool
+			committedAtt    outbound.Attempt
+		)
+		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), w.Timing.StopTimeout)
+		checkErr := w.Tx.InTx(rctx, func(ctx context.Context) error {
+			cur, lerr := w.Store.Lock(ctx, c.Job.ID)
+			if lerr != nil {
+				return lerr
+			}
+			if cur.State != job.Running || cur.ClaimEpoch != c.Fence.Epoch || cur.LeaseOwner != c.Fence.Worker {
+				return ErrFenced
+			}
+			atts, aerr := w.Store.Attempts(ctx, c.Job.ID)
+			if aerr != nil {
+				return aerr
+			}
+			for i := range atts {
+				if atts[i].ID == spec.AttemptID || atts[i].ClaimEpoch == c.Fence.Epoch {
+					intentCommitted = true
+					committedAtt = atts[i]
+					return nil
+				}
+			}
+			return nil
+		})
+		rcancel()
+		if checkErr != nil {
+			if errors.Is(checkErr, ErrFenced) {
+				return nil, ErrFenced
+			}
+			return nil, errStartUnconfirmed
 		}
-		if stopped {
-			return nil, nil
+		if intentCommitted {
+			// Intent committed before acknowledgement was lost: preserve
+			// recoverability with zero Start, zero release, and zero false stop confirmation.
+			_ = w.unresolvedAttempt(ctx, c, committedAtt, "intent_commit_unacknowledged")
+			return nil, errStartUnconfirmed
 		}
-		return nil, ErrFenced
-	case errors.Is(err, outbound.ErrAttemptsExhausted):
-		return nil, w.failClaimed(ctx, c, res.DecisionID, job.FailureAttemptsExhausted)
-	case err != nil:
-		// A stop request refuses the launch check as well: the claim is cancelled,
-		// not failed by a denial.
-		if stopped, _ := w.cancelStopped(ctx, c); stopped {
-			return nil, nil
+
+		switch {
+		case errors.Is(err, ErrFenced):
+			stopped, serr := w.cancelStopped(ctx, c)
+			if serr != nil {
+				return nil, serr
+			}
+			if stopped {
+				return nil, nil
+			}
+			return nil, ErrFenced
+		case errors.Is(err, outbound.ErrAttemptsExhausted):
+			return nil, w.failClaimed(ctx, c, res.DecisionID, job.FailureAttemptsExhausted)
+		default:
+			if stopped, _ := w.cancelStopped(ctx, c); stopped {
+				return nil, nil
+			}
+			if reason, isDenial := approvalReason(err); isDenial {
+				return nil, w.failClaimed(ctx, c, res.DecisionID, job.FailurePolicyDenial, reason)
+			}
+			w.release(ctx, c, "launch_refused")
+			return nil, err
 		}
-		// The launch was refused after E3 allowed it (a revocation, a changed scope
-		// or an audit failure). Nothing was counted: the claim is given back or the
-		// job is failed by the denial.
-		if reason, isDenial := approvalReason(err); isDenial {
-			return nil, w.failClaimed(ctx, c, res.DecisionID, job.FailurePolicyDenial, reason)
-		}
-		w.release(ctx, c, "launch_refused")
-		return nil, err
 	}
 
-	proc, err := w.Runner.Start(ctx, spec)
-	if err != nil {
-		// The launch is consumed and counts (D-55). The attempt failed before any
-		// process existed, so its termination is confirmed.
-		a := &Active{Claim: c, Attempt: attempt}
-		return nil, w.endAttempt(ctx, a, ended{state: job.AttemptFailed, errorClass: job.FailureSandboxRefused, confirmed: true, cause: job.CauseExecution})
+	// Revalidate committed authority, live fence, stop control, backend identity,
+	// and context at the dispatch boundary without holding a DB tx across Start.
+	if ctx.Err() != nil {
+		_ = w.unresolvedAttempt(ctx, c, attempt, "dispatch_withheld")
+		return nil, errDispatchWithheld
 	}
-	if err := w.Store.UpdateAttempt(ctx, outbound.AttemptUpdate{ID: attempt.ID, State: job.AttemptRunning, ProcessRef: proc.Ref()}); err != nil {
-		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.Timing.StopTimeout)
-		defer cancel()
-		_ = proc.Stop(stopCtx)
+	var (
+		dispatchStopRequested bool
+		lockedLeaseUntil      time.Time
+	)
+	err = w.Tx.InTx(ctx, func(ctx context.Context) error {
+		cur, lerr := w.Store.Lock(ctx, c.Job.ID)
+		if lerr != nil {
+			return lerr
+		}
+		if ferr := w.checkLiveFence(cur, c); ferr != nil {
+			return ferr
+		}
+		committedAuth, found, aerr := ps.AttemptAuthority(ctx, attempt.ID)
+		if aerr != nil || !found || committedAuth != authRec {
+			return errProofMissing
+		}
+		lockedLeaseUntil = cur.LeaseExpiresAt
+		if cur.Control != job.ControlNone {
+			dispatchStopRequested = true
+		}
+		return nil
+	})
+	if err != nil {
+		if !errors.Is(err, ErrFenced) {
+			_ = w.unresolvedAttempt(ctx, c, attempt, "dispatch_withheld")
+		}
 		return nil, err
+	}
+	if dispatchStopRequested {
+		w.record(ctx, "job.stop_failed", audit.Failure, "dispatch_withheld", c.Job, "", map[string]any{"attempt": attempt.No})
+		return nil, errDispatchWithheld
+	}
+	if curBackend, cerr := w.currentBackend(); cerr != nil || curBackend.ID != backend.ID || curBackend.Generation != backend.Generation {
+		_ = w.unresolvedAttempt(ctx, c, attempt, "dispatch_withheld")
+		return nil, errDispatchWithheld
+	}
+	if curGen, ok := w.Recovery.Generation(); !ok || curGen != gen {
+		return nil, ErrFenced
+	}
+	if lockedLeaseUntil.IsZero() || lockedLeaseUntil.Before(w.Now()) {
+		return nil, ErrFenced
+	}
+	if ctx.Err() != nil {
+		_ = w.unresolvedAttempt(ctx, c, attempt, "dispatch_withheld")
+		return nil, errDispatchWithheld
+	}
+
+	baseAuth := attemptAuthority{
+		jobID: c.Job.ID, attemptID: attempt.ID, claimEpoch: c.Fence.Epoch, worker: c.Fence.Worker,
+		recoveryGeneration: gen, operationDigest: opDigest, backend: backend,
+	}
+	proc, err := w.Runner.Start(ctx, spec)
+	switch {
+	case proc != nil && err != nil:
+		// Contradictory Start result: stop only if proc.Ref() is positively owned.
+		if w.verifyPositiveOwnership(ctx, baseAuth, c.Job.OperationID, proc.Ref()) {
+			stopAttempt := attempt
+			stopAttempt.ProcessRef = proc.Ref()
+			a := &Active{Claim: c, Attempt: stopAttempt, Process: proc, OperationDigest: opDigest, Backend: backend, HasBackend: true}
+			_, _, _ = w.stopWithProof(ctx, a)
+		}
+		if uerr := w.unresolvedAttempt(ctx, c, attempt, "start_contradictory"); uerr != nil && !errors.Is(uerr, errUnconfirmedStop) {
+			return nil, uerr
+		}
+		return nil, errStartContradicted
+	case proc == nil && err == nil:
+		if uerr := w.unresolvedAttempt(ctx, c, attempt, "start_contradictory"); uerr != nil && !errors.Is(uerr, errUnconfirmedStop) {
+			return nil, uerr
+		}
+		return nil, errStartContradicted
+	case err != nil:
+		proof, ok := extractNoLaunchProof(err, baseAuth)
+		if !ok {
+			if uerr := w.unresolvedAttempt(ctx, c, attempt, "start_unconfirmed"); uerr != nil && !errors.Is(uerr, errUnconfirmedStop) {
+				return nil, uerr
+			}
+			return nil, errStartUnconfirmed
+		}
+		errClass := allowedNoLaunchErrorClass(proof.ErrorClass)
+		receipt := noLaunchProofToReceipt(proof)
+		a := &Active{Claim: c, Attempt: attempt, OperationDigest: opDigest, Backend: backend, HasBackend: true}
+		if eerr := w.endAttempt(ctx, a, ended{
+			state: job.AttemptFailed, errorClass: errClass, confirmed: true, cause: job.CauseExecution,
+			receipt: &receipt, auth: baseAuth,
+		}); eerr != nil {
+			if !errors.Is(eerr, ErrFenced) {
+				_ = w.unresolvedAttempt(ctx, c, attempt, "start_unconfirmed")
+			}
+			return nil, eerr
+		}
+		return nil, nil
+	case proc.Ref() == "":
+		if uerr := w.unresolvedAttempt(ctx, c, attempt, "start_missing_ref"); uerr != nil && !errors.Is(uerr, errUnconfirmedStop) {
+			return nil, uerr
+		}
+		return nil, errStartContradicted
+	}
+
+	// Before adopting a successful Start reference, prove positive exact
+	// ownership under the recorded attempt and backend generation. Once Start
+	// has returned a live process, bind under a bounded detached context so a
+	// concurrent shutdown cancellation does not abandon the started process.
+	bindCtx, bindCancel := context.WithTimeout(context.WithoutCancel(ctx), w.Timing.StopTimeout)
+	defer bindCancel()
+	if !w.verifyPositiveOwnership(bindCtx, baseAuth, c.Job.OperationID, proc.Ref()) {
+		if uerr := w.unresolvedAttempt(ctx, c, attempt, "start_ownership_unverified"); uerr != nil && !errors.Is(uerr, errUnconfirmedStop) {
+			return nil, uerr
+		}
+		return nil, errStartUnconfirmed
+	}
+
+	// Atomically revalidate the live fence and committed intent under the job
+	// lock before persisting ProcessRef and the bound InstanceID.
+	bindErr := w.Tx.InTx(bindCtx, func(ctx context.Context) error {
+		cur, lerr := w.Store.Lock(ctx, c.Job.ID)
+		if lerr != nil {
+			return lerr
+		}
+		if ferr := w.checkLiveFence(cur, c); ferr != nil {
+			return ferr
+		}
+		atts, aerr := w.Store.Attempts(ctx, c.Job.ID)
+		if aerr != nil {
+			return aerr
+		}
+		var curAttempt *outbound.Attempt
+		for i := range atts {
+			if atts[i].ID == attempt.ID {
+				curAttempt = &atts[i]
+				break
+			}
+		}
+		if curAttempt == nil || curAttempt.State != job.AttemptLaunching || curAttempt.TerminationConfirmed || curAttempt.ProcessRef != "" ||
+			curAttempt.JobID != cur.ID || curAttempt.ClaimEpoch != cur.ClaimEpoch || curAttempt.Worker != cur.LeaseOwner {
+			return ErrFenced
+		}
+		committedAuth, found, aerr := ps.AttemptAuthority(ctx, attempt.ID)
+		if aerr != nil || !found || committedAuth != authRec {
+			return ErrFenced
+		}
+		if err := w.Store.UpdateAttempt(ctx, outbound.AttemptUpdate{
+			ID: attempt.ID, JobID: cur.ID, ClaimEpoch: cur.ClaimEpoch, Worker: cur.LeaseOwner,
+			State: job.AttemptRunning, ProcessRef: proc.Ref(),
+		}); err != nil {
+			return err
+		}
+		boundRec := authRec
+		boundRec.InstanceID = proc.Ref()
+		return ps.RecordAttemptAuthority(ctx, boundRec)
+	})
+	if bindErr != nil {
+		// Permit protective cleanup only when backend identity still matches
+		// and proc.Ref() is positively owned by this attempt.
+		if curBackend, cerr := w.currentBackend(); cerr == nil && curBackend.ID == backend.ID && curBackend.Generation == backend.Generation &&
+			w.verifyPositiveOwnership(ctx, baseAuth, c.Job.OperationID, proc.Ref()) {
+			stopAttempt := attempt
+			stopAttempt.ProcessRef = proc.Ref()
+			a := &Active{Claim: c, Attempt: stopAttempt, Process: proc, OperationDigest: opDigest, Backend: backend, HasBackend: true}
+			_, _, _ = w.stopWithProof(ctx, a)
+		}
+		if errors.Is(bindErr, ErrFenced) {
+			return nil, ErrFenced
+		}
+		_ = w.unresolvedAttempt(ctx, c, attempt, "process_ref_write_failed")
+		return nil, errProcessRefPersistFailed
 	}
 	attempt.State, attempt.ProcessRef = job.AttemptRunning, proc.Ref()
-	return &Active{Claim: c, Attempt: attempt, Process: proc}, nil
-}
-
-func (w *Worker) generation() uint64 {
-	g, _ := w.Recovery.Generation()
-	return g
+	return &Active{Claim: c, Attempt: attempt, Process: proc, OperationDigest: opDigest, Backend: backend, HasBackend: true}, nil
 }
 
 func (w *Worker) launchRequest(ctx context.Context, c *Claim) (inbound.ScopeRequest, error) {
@@ -149,7 +378,6 @@ func (w *Worker) launchRequest(ctx context.Context, c *Claim) (inbound.ScopeRequ
 		if err != nil {
 			return req, err
 		}
-		// The count includes this job, which the approval counts as it launches.
 		req.RunningJobs = max(n-1, 0)
 	}
 	attempts, err := w.Store.Attempts(ctx, c.Job.ID)
@@ -157,13 +385,15 @@ func (w *Worker) launchRequest(ctx context.Context, c *Claim) (inbound.ScopeRequ
 		return req, err
 	}
 	if len(attempts) > 0 {
-		req.PreviousTreeConfirmed = attempts[len(attempts)-1].TerminationConfirmed
+		ok, perr := w.hasValidatedPriorProof(ctx, attempts[len(attempts)-1])
+		if perr != nil {
+			return req, perr
+		}
+		req.PreviousTreeConfirmed = ok
 	}
 	return req, nil
 }
 
-// cancelStopped cancels the job of a claim that has no attempt when a person has
-// asked for a stop. It reports false when the claim is gone or no stop was asked.
 func (w *Worker) cancelStopped(ctx context.Context, c *Claim) (bool, error) {
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.Timing.StopTimeout)
 	defer cancel()
@@ -177,6 +407,15 @@ func (w *Worker) cancelStopped(ctx context.Context, c *Claim) (bool, error) {
 		asked := cur.Control == job.ControlStopRequested || (cur.Control == job.ControlStopFailed && cur.ControlReason != "")
 		if cur.State != job.Running || cur.ClaimEpoch != c.Fence.Epoch || cur.LeaseOwner != c.Fence.Worker || !asked {
 			return nil
+		}
+		atts, aerr := w.Store.Attempts(ctx, c.Job.ID)
+		if aerr != nil {
+			return aerr
+		}
+		for i := range atts {
+			if atts[i].ClaimEpoch == c.Fence.Epoch {
+				return nil
+			}
 		}
 		cancelled = true
 		return w.Store.Move(ctx, outbound.MoveJob{
@@ -193,7 +432,6 @@ func (w *Worker) cancelStopped(ctx context.Context, c *Claim) (bool, error) {
 	return cancelled, nil
 }
 
-// failClaimed fails a job that holds a claim and has no live attempt.
 func (w *Worker) failClaimed(ctx context.Context, c *Claim, decision, class string, why ...string) error {
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.Timing.StopTimeout)
 	defer cancel()
@@ -222,36 +460,91 @@ type ended struct {
 	cause      job.Cause
 	success    bool
 	stopped    bool
+	receipt    *outbound.TerminalCleanupReceipt
+	auth       attemptAuthority
 }
 
-// endAttempt closes the attempt and moves the job in one transaction: success,
-// the confirmed stop of a cancel or revocation, a requeue for a retry, or the
-// failure of the job (D-80). The records follow the commit.
 func (w *Worker) endAttempt(ctx context.Context, a *Active, e ended) error {
+	if isTerminalAttemptState(e.state) && !e.confirmed {
+		return errUnconfirmedStop
+	}
+	if e.confirmed && e.receipt == nil {
+		return errProofMissing
+	}
+	ps, perr := w.proofStore()
+	if perr != nil {
+		return perr
+	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.Timing.StopTimeout)
 	defer cancel()
 	var outcome job.Outcome
 	var to job.State
 	err := w.Tx.InTx(rctx, func(ctx context.Context) error {
-		if err := w.Store.UpdateAttempt(ctx, outbound.AttemptUpdate{
-			ID: a.Attempt.ID, State: e.state, ErrorClass: e.errorClass, ExitCode: e.exit, End: true, ConfirmTermination: e.confirmed,
-		}); err != nil {
-			return err
-		}
+		outcome = job.Outcome{}
+		to = ""
 		cur, err := w.Store.Lock(ctx, a.Claim.Job.ID)
 		if err != nil {
 			return err
 		}
+		if err := w.checkLiveFence(cur, a.Claim); err != nil {
+			return err
+		}
+		attempts, err := w.Store.Attempts(ctx, a.Claim.Job.ID)
+		if err != nil {
+			return err
+		}
+		var curAttempt *outbound.Attempt
+		for i := range attempts {
+			if attempts[i].ID == a.Attempt.ID {
+				curAttempt = &attempts[i]
+				break
+			}
+		}
+		if curAttempt == nil || !curAttempt.State.Live() || curAttempt.TerminationConfirmed {
+			return ErrFenced
+		}
+		if curAttempt.JobID != cur.ID || curAttempt.ClaimEpoch != cur.ClaimEpoch || curAttempt.Worker != cur.LeaseOwner || curAttempt.ProcessRef != a.Attempt.ProcessRef {
+			return ErrFenced
+		}
+		// Reload independent AttemptAuthorityRecord under the lock and verify
+		// it matches both the active attempt and the validated receipt.
+		recAuth, lerr := w.loadRecordedAuthority(ctx, *curAttempt)
+		if lerr != nil || recAuth != e.auth {
+			return ErrFenced
+		}
+		if a.Attempt.ProcessRef != "" && recAuth.instanceID != a.Attempt.ProcessRef {
+			return ErrFenced
+		}
+		if e.confirmed {
+			if err := validateTerminalReceipt(*e.receipt, recAuth, false); err != nil {
+				return ErrFenced
+			}
+			if err := ps.RecordAttemptProof(ctx, *e.receipt); err != nil {
+				return err
+			}
+		}
+
+		attemptState := e.state
+		errClass := e.errorClass
+		var retryBlock job.RetryBlockReason
+		if e.receipt != nil {
+			retryBlock = e.receipt.RetryBlockReason
+		}
 		mv := outbound.MoveJob{JobID: cur.ID, From: job.Running, Epoch: a.Claim.Fence.Epoch, Worker: a.Claim.Fence.Worker, Actor: workerActor}
 		switch {
-		case e.success:
-			mv.To = job.Succeeded
-		case e.stopped:
+		case e.stopped || isStopRequested(cur):
+			attemptState = job.AttemptCancelled
+			errClass = job.FailureStopped
 			mv.To, mv.Control, mv.FailureClass, mv.Reason = job.Cancelled, job.ControlStopConfirmed, job.FailureStopped, job.FailureStopped
+		case e.success && retryBlock == "":
+			mv.To = job.Succeeded
 		default:
+			if retryBlock != "" && attemptState != job.AttemptTimedOut {
+				attemptState, errClass = job.AttemptFailed, job.FailureNotRetryable
+			}
 			outcome = job.DecideRetry(job.RetryInput{
 				Policy: cur.RetryPolicy, Risk: cur.Risk, Cause: e.cause, Attempts: cur.Attempts, MaxAttempts: cur.MaxAttempts,
-				Control: cur.Control, TerminationConfirmed: e.confirmed,
+				Control: cur.Control, TerminationConfirmed: e.confirmed, RetryBlockReason: retryBlock,
 			})
 			switch outcome.Action {
 			case job.ActionRequeue:
@@ -259,9 +552,14 @@ func (w *Worker) endAttempt(ctx context.Context, a *Active, e ended) error {
 			case job.ActionFail:
 				mv.To, mv.FailureClass, mv.Reason = job.Failed, outcome.FailureClass, outcome.FailureClass
 			default:
-				// Nothing is decided while the process tree may still run.
-				return nil
+				return errUnconfirmedStop
 			}
+		}
+		if err := w.Store.UpdateAttempt(ctx, outbound.AttemptUpdate{
+			ID: a.Attempt.ID, JobID: cur.ID, ClaimEpoch: cur.ClaimEpoch, Worker: cur.LeaseOwner,
+			State: attemptState, ErrorClass: errClass, ExitCode: e.exit, End: true, ConfirmTermination: e.confirmed,
+		}); err != nil {
+			return err
 		}
 		to = mv.To
 		return w.Store.Move(ctx, mv)
@@ -281,9 +579,6 @@ func (w *Worker) endAttempt(ctx context.Context, a *Active, e ended) error {
 	return nil
 }
 
-// Supervise keeps the lease of a running attempt, watches for a stop request and
-// ends the attempt when the process ends. It returns ErrFenced when the claim is
-// lost: the process is then stopped and nothing is written.
 func (w *Worker) Supervise(ctx context.Context, a *Active) error {
 	beat := time.NewTicker(w.Timing.Heartbeat)
 	poll := time.NewTicker(w.Timing.ControlPoll)
@@ -291,7 +586,10 @@ func (w *Worker) Supervise(ctx context.Context, a *Active) error {
 	defer poll.Stop()
 	for {
 		select {
-		case exit := <-a.Process.Done():
+		case exit, ok := <-a.Process.Done():
+			if !ok {
+				return w.stopFailedWithReason(ctx, a, "done_channel_closed")
+			}
 			return w.onExit(ctx, a, exit)
 		case <-beat.C:
 			bctx, cancel := context.WithTimeout(ctx, w.Timing.LeaseTTL)
@@ -303,8 +601,6 @@ func (w *Worker) Supervise(ctx context.Context, a *Active) error {
 			if err == nil && ctl != job.ControlNone {
 				return w.stop(ctx, a)
 			}
-			// A database that is down is not a reason to kill work: the lease holds
-			// until it ends, and the next beat tries again.
 		case <-poll.C:
 			pctx, cancel := context.WithTimeout(ctx, w.Timing.LeaseTTL)
 			ctl, err := w.Store.Control(pctx, a.Claim.Fence)
@@ -321,21 +617,50 @@ func (w *Worker) Supervise(ctx context.Context, a *Active) error {
 	}
 }
 
-func (w *Worker) onExit(ctx context.Context, a *Active, exit outbound.ProcessExit) error {
-	code := exit.Code
-	switch {
-	case exit.Err != nil:
-		// The worker cannot tell whether the tree is gone: it makes sure.
-		if err := w.stopProcess(ctx, a); err != nil {
-			return w.stopFailed(ctx, a)
-		}
-		return w.endAttempt(ctx, a, ended{state: job.AttemptFailed, errorClass: "wait_failed", confirmed: true, cause: job.CauseExecution})
-	case exit.TimedOut:
-		return w.endAttempt(ctx, a, ended{state: job.AttemptTimedOut, errorClass: job.FailureTimedOut, exit: &code, confirmed: true, cause: job.CauseTimeout})
-	case exit.Code == 0:
-		return w.endAttempt(ctx, a, ended{state: job.AttemptSucceeded, exit: &code, confirmed: true, success: true})
+func (w *Worker) finishOrFailClosed(ctx context.Context, a *Active, e ended, reason string) error {
+	err := w.endAttempt(ctx, a, e)
+	if err != nil && !errors.Is(err, ErrFenced) {
+		return w.stopFailedWithReason(ctx, a, reason)
 	}
-	return w.endAttempt(ctx, a, ended{state: job.AttemptFailed, errorClass: "exit_code", exit: &code, confirmed: true, cause: job.CauseExecution})
+	return err
+}
+
+func (w *Worker) onExit(ctx context.Context, a *Active, exit outbound.ProcessExit) error {
+	if exit.Err != nil {
+		receipt, auth, err := w.stopWithProof(ctx, a)
+		if err != nil {
+			return w.stopFailedWithReason(ctx, a, "wait_stop_unconfirmed")
+		}
+		end := ended{
+			state: job.AttemptFailed, errorClass: "wait_failed", exit: receipt.ExitCode, confirmed: true,
+			receipt: &receipt, auth: auth,
+		}
+		if receipt.TimedOut {
+			end.state, end.errorClass, end.cause = job.AttemptTimedOut, job.FailureTimedOut, job.CauseTimeout
+		}
+		return w.finishOrFailClosed(ctx, a, end, "wait_stop_unconfirmed")
+	}
+	receipt, auth, err := w.receiptForExit(ctx, a, exit)
+	if err != nil {
+		return w.stopFailedWithReason(ctx, a, "invalid_terminal_receipt")
+	}
+	code := *receipt.ExitCode
+	switch {
+	case receipt.TimedOut:
+		return w.finishOrFailClosed(ctx, a, ended{
+			state: job.AttemptTimedOut, errorClass: job.FailureTimedOut, exit: &code, confirmed: true,
+			cause: job.CauseTimeout, receipt: &receipt, auth: auth,
+		}, "invalid_terminal_receipt")
+	case code == 0:
+		return w.finishOrFailClosed(ctx, a, ended{
+			state: job.AttemptSucceeded, exit: &code, confirmed: true, success: true,
+			receipt: &receipt, auth: auth,
+		}, "invalid_terminal_receipt")
+	}
+	return w.finishOrFailClosed(ctx, a, ended{
+		state: job.AttemptFailed, errorClass: "exit_code", exit: &code, confirmed: true,
+		cause: job.CauseExecution, receipt: &receipt, auth: auth,
+	}, "invalid_terminal_receipt")
 }
 
 func (w *Worker) stopProcess(ctx context.Context, a *Active) error {
@@ -344,44 +669,37 @@ func (w *Worker) stopProcess(ctx context.Context, a *Active) error {
 	return a.Process.Stop(sctx)
 }
 
-// stop ends the attempt on a stop request: the process tree is killed and
-// confirmed gone, then the job is cancelled (FR-APPROVAL-003). If the worker
-// cannot confirm it, it says so and raises an alert, and the job stays running.
 func (w *Worker) stop(ctx context.Context, a *Active) error {
-	if err := w.stopProcess(ctx, a); err != nil {
-		return w.stopFailed(ctx, a)
-	}
-	return w.endAttempt(ctx, a, ended{state: job.AttemptCancelled, errorClass: job.FailureStopped, confirmed: true, stopped: true})
-}
-
-func (w *Worker) stopFailed(ctx context.Context, a *Active) error {
-	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.Timing.StopTimeout)
-	defer cancel()
-	err := w.Tx.InTx(rctx, func(ctx context.Context) error {
-		if err := w.Store.SetControl(ctx, a.Claim.Fence, job.ControlStopFailed); err != nil {
-			return err
-		}
-		return w.Alerts.Raise(ctx, "sandbox_unavailable", map[string]any{"jobId": a.Claim.Job.ID, "attemptId": a.Attempt.ID, "reason": "stop_failed"})
-	})
-	w.record(ctx, "job.stop_failed", audit.Failure, "stop_failed", a.Claim.Job, "", map[string]any{"attempt": a.Attempt.No})
+	receipt, auth, err := w.stopWithProof(ctx, a)
 	if err != nil {
-		return err
+		return w.stopFailedWithReason(ctx, a, "stop_failed")
 	}
-	return errors.New("job: the process of the attempt could not be confirmed gone")
+	return w.finishOrFailClosed(ctx, a, ended{
+		state: job.AttemptCancelled, errorClass: job.FailureStopped, exit: receipt.ExitCode, confirmed: true,
+		stopped: true, receipt: &receipt, auth: auth,
+	}, "stop_failed")
 }
 
-// abandon is what a stale worker does: it stops its process and writes nothing,
-// because another worker or the reaper owns the job now.
+func (w *Worker) stopFailedWithReason(ctx context.Context, a *Active, reason string) error {
+	return w.unresolvedAttempt(ctx, a.Claim, a.Attempt, reason)
+}
+
 func (w *Worker) abandon(ctx context.Context, a *Active) error {
-	_ = w.stopProcess(ctx, a)
+	if a != nil && a.Claim != nil && a.Attempt.ProcessRef != "" {
+		if auth, err := w.authorityForActive(a); err == nil && w.verifyPositiveOwnership(ctx, auth, a.Claim.Job.OperationID, a.Attempt.ProcessRef) {
+			_, _, _ = w.stopWithProof(ctx, a)
+		}
+	}
 	return ErrFenced
 }
 
-// shutdown ends an attempt when the worker is told to stop. The process is
-// killed and confirmed, and the job is retried or failed by the retry rules.
 func (w *Worker) shutdown(ctx context.Context, a *Active) error {
-	if err := w.stopProcess(ctx, a); err != nil {
-		return w.stopFailed(ctx, a)
+	receipt, auth, err := w.stopWithProof(ctx, a)
+	if err != nil {
+		return w.stopFailedWithReason(ctx, a, "shutdown_stop_unconfirmed")
 	}
-	return w.endAttempt(ctx, a, ended{state: job.AttemptKilled, errorClass: "worker_shutdown", confirmed: true, cause: job.CauseExecution})
+	return w.finishOrFailClosed(ctx, a, ended{
+		state: job.AttemptKilled, errorClass: "worker_shutdown", exit: receipt.ExitCode, confirmed: true,
+		cause: job.CauseExecution, receipt: &receipt, auth: auth,
+	}, "shutdown_stop_unconfirmed")
 }

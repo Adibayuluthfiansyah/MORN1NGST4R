@@ -96,11 +96,96 @@ SET state = coalesce(sqlc.narg(state)::text, state), process_group_ref = coalesc
     error_class = coalesce(sqlc.narg(error_class)::text, error_class), exit_code = coalesce(sqlc.narg(exit_code)::integer, exit_code),
     ended_at = CASE WHEN sqlc.arg(ended)::boolean THEN now() ELSE ended_at END,
     termination_confirmed_at = CASE WHEN sqlc.arg(confirmed)::boolean THEN now() ELSE termination_confirmed_at END
-WHERE id = sqlc.arg(attempt_id)::uuid AND state IN ('launching', 'running');
+WHERE id = sqlc.arg(attempt_id)::uuid
+  AND state IN ('launching', 'running')
+  AND (sqlc.narg(job_id)::uuid IS NULL OR job_id = sqlc.narg(job_id)::uuid)
+  AND (sqlc.arg(claim_epoch)::integer = 0 OR claim_epoch = sqlc.arg(claim_epoch)::integer)
+  AND (sqlc.narg(worker)::text IS NULL OR worker_instance = sqlc.narg(worker)::text)
+  AND (
+      NOT sqlc.arg(confirmed)::boolean
+      OR EXISTS (
+          SELECT 1 FROM morningstar.job_attempt_proofs p
+          JOIN morningstar.job_attempt_authorities a ON a.attempt_id = p.attempt_id
+          WHERE p.attempt_id = morningstar.job_attempts.id
+            AND a.job_id = morningstar.job_attempts.job_id
+            AND a.claim_epoch = morningstar.job_attempts.claim_epoch
+            AND a.worker_instance = morningstar.job_attempts.worker_instance
+      )
+  );
 
 -- name: ConfirmAttemptTermination :execrows
 UPDATE morningstar.job_attempts SET termination_confirmed_at = now()
-WHERE id = sqlc.arg(attempt_id)::uuid AND termination_confirmed_at IS NULL;
+WHERE id = sqlc.arg(attempt_id)::uuid
+  AND job_id = sqlc.arg(job_id)::uuid
+  AND claim_epoch = sqlc.arg(claim_epoch)::integer
+  AND worker_instance = sqlc.arg(worker)::text
+  AND termination_confirmed_at IS NULL
+  AND EXISTS (
+      SELECT 1 FROM morningstar.job_attempt_proofs p
+      JOIN morningstar.job_attempt_authorities a ON a.attempt_id = p.attempt_id
+      WHERE p.attempt_id = morningstar.job_attempts.id
+        AND a.job_id = morningstar.job_attempts.job_id
+        AND a.claim_epoch = morningstar.job_attempts.claim_epoch
+        AND a.worker_instance = morningstar.job_attempts.worker_instance
+  );
+
+-- name: InsertAttemptAuthority :execrows
+INSERT INTO morningstar.job_attempt_authorities (
+    attempt_id, job_id, claim_epoch, worker_instance, recovery_generation,
+    operation_digest, backend_key, backend_generation, instance_ref, bound_at
+)
+VALUES (
+    sqlc.arg(attempt_id)::uuid, sqlc.arg(job_id)::uuid, sqlc.arg(claim_epoch)::integer, sqlc.arg(worker)::text,
+    sqlc.arg(recovery_generation)::bigint, sqlc.arg(operation_digest)::bytea, sqlc.arg(backend_key)::text,
+    sqlc.arg(backend_generation)::bigint, sqlc.narg(instance_ref)::text,
+    CASE WHEN sqlc.narg(instance_ref)::text IS NULL THEN NULL ELSE now() END
+)
+ON CONFLICT (attempt_id) DO NOTHING;
+
+-- name: BindAttemptAuthorityInstance :execrows
+UPDATE morningstar.job_attempt_authorities
+SET instance_ref = sqlc.arg(instance_ref)::text, bound_at = now()
+WHERE attempt_id = sqlc.arg(attempt_id)::uuid
+  AND job_id = sqlc.arg(job_id)::uuid
+  AND claim_epoch = sqlc.arg(claim_epoch)::integer
+  AND worker_instance = sqlc.arg(worker)::text
+  AND recovery_generation = sqlc.arg(recovery_generation)::bigint
+  AND operation_digest = sqlc.arg(operation_digest)::bytea
+  AND backend_key = sqlc.arg(backend_key)::text
+  AND backend_generation = sqlc.arg(backend_generation)::bigint
+  AND instance_ref IS NULL;
+
+-- name: GetAttemptAuthority :one
+SELECT attempt_id::text AS attempt_id, job_id::text AS job_id, claim_epoch, worker_instance,
+       recovery_generation, operation_digest, backend_key, backend_generation,
+       coalesce(instance_ref, '')::text AS instance_ref
+FROM morningstar.job_attempt_authorities
+WHERE attempt_id = sqlc.arg(attempt_id)::uuid;
+
+-- name: InsertAttemptProofIfAbsent :execrows
+INSERT INTO morningstar.job_attempt_proofs (
+    attempt_id, job_id, claim_epoch, worker_instance, recovery_generation,
+    operation_digest, backend_key, backend_generation, instance_ref, instance_binding_ref,
+    no_launch, no_earlier_side_effect, operation_key, evidence_ref, receipt_ref, exit_code, timed_out, retry_block_reason
+)
+VALUES (
+    sqlc.arg(attempt_id)::uuid, sqlc.arg(job_id)::uuid, sqlc.arg(claim_epoch)::integer, sqlc.arg(worker)::text,
+    sqlc.arg(recovery_generation)::bigint, sqlc.arg(operation_digest)::bytea, sqlc.arg(backend_key)::text,
+    sqlc.arg(backend_generation)::bigint, sqlc.narg(instance_ref)::text, sqlc.narg(instance_binding_ref)::text,
+    sqlc.arg(no_launch)::boolean, sqlc.arg(no_earlier_side_effect)::boolean, sqlc.arg(operation_key)::text,
+    sqlc.narg(evidence_ref)::text, sqlc.arg(receipt_ref)::text, sqlc.narg(exit_code)::integer, sqlc.arg(timed_out)::boolean,
+    sqlc.narg(retry_block_reason)::text
+)
+ON CONFLICT (attempt_id) DO NOTHING;
+
+-- name: GetAttemptProof :one
+SELECT attempt_id::text AS attempt_id, job_id::text AS job_id, claim_epoch, worker_instance,
+       recovery_generation, operation_digest, backend_key, backend_generation,
+       coalesce(instance_ref, '')::text AS instance_ref, coalesce(instance_binding_ref, '')::text AS instance_binding_ref,
+       no_launch, no_earlier_side_effect, operation_key, coalesce(evidence_ref, '')::text AS evidence_ref,
+       receipt_ref, exit_code, timed_out, coalesce(retry_block_reason, '')::text AS retry_block_reason
+FROM morningstar.job_attempt_proofs
+WHERE attempt_id = sqlc.arg(attempt_id)::uuid;
 
 -- name: ListJobAttempts :many
 SELECT id::text AS id, job_id::text AS job_id, attempt_no::integer AS attempt_no, claim_epoch, state, worker_instance,

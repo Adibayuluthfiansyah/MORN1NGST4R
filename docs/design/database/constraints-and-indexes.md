@@ -523,6 +523,80 @@ Status: design proposal. These are specifications, not executable SQL. Names fol
 | --- | --- | --- |
 | `job_attempts_unconfirmed_uq` | `UNIQUE (job_id) WHERE termination_confirmed_at IS NULL` | A retry cannot start until the previous tree is confirmed terminated, and a job has one live attempt (D-64 choice 12) |
 
+### `job_attempt_authorities`
+
+- Primary key: `(attempt_id)`
+- Foreign key `job_attempt_authorities_fk_attempt_id`: `(attempt_id)` -> `job_attempts (id)`, RESTRICT
+- Foreign key `job_attempt_authorities_fk_job_id`: `(job_id)` -> `jobs (id)`, RESTRICT
+- `c1`: CHECK claim_epoch >= 1
+- `c2`: CHECK btrim(worker_instance) <> ''
+- `c3`: CHECK recovery_generation >= 1
+- `c4`: CHECK octet_length(operation_digest) = 32
+- `c5`: CHECK btrim(backend_key) <> '' AND backend_generation >= 1
+- `c6`: CHECK instance_ref IS NULL OR btrim(instance_ref) <> ''
+- `c7`: CHECK (instance_ref IS NULL) = (bound_at IS NULL)
+
+| Index | Definition | Query pattern it serves |
+| --- | --- | --- |
+| `job_attempt_authorities_job_idx` | `(job_id, claim_epoch)` | Lookup recorded attempt authorities for a job and claim epoch |
+
+### `job_attempt_proofs`
+
+- Primary key: `(attempt_id)`
+- Foreign key `job_attempt_proofs_fk_attempt_id`: `(attempt_id)` -> `job_attempt_authorities (attempt_id)`, RESTRICT
+- Foreign key `job_attempt_proofs_fk_job_id`: `(job_id)` -> `jobs (id)`, RESTRICT
+- `c1`: CHECK claim_epoch >= 1 AND recovery_generation >= 1 AND backend_generation >= 1
+- `c2`: CHECK btrim(worker_instance) <> '' AND btrim(backend_key) <> '' AND btrim(operation_key) <> '' AND btrim(receipt_ref) <> ''
+- `c3`: CHECK octet_length(operation_digest) = 32
+- `c4`: CHECK (no_launch AND no_earlier_side_effect AND instance_ref IS NULL AND instance_binding_ref IS NULL) OR (NOT no_launch AND instance_ref IS NOT NULL AND instance_binding_ref IS NOT NULL AND evidence_ref IS NOT NULL)
+- `c5`: CHECK retry_block_reason IS NULL OR (retry_block_reason IN ('ambiguous_start', 'ambiguous_stop', 'cpu_limit') AND NOT no_launch)
+
+| Index | Definition | Query pattern it serves |
+| --- | --- | --- |
+| `job_attempt_proofs_job_idx` | `(job_id, claim_epoch)` | Lookup durable attempt proofs for a job and claim epoch |
+
+### `container_attempt_journals`
+
+- Primary key: `(attempt_id)`
+- Foreign key `container_attempt_journals_fk_attempt_id`: `(attempt_id)` -> `job_attempt_authorities (attempt_id)`, RESTRICT
+- Foreign key `container_attempt_journals_fk_job_id`: `(job_id)` -> `jobs (id)`, RESTRICT
+- `c1`: CHECK claim_epoch >= 1 AND backend_generation >= 1 AND version >= 1
+- `c2`: CHECK octet_length(operation_digest) = 32 AND btrim(backend_key) <> ''
+- `c3`: CHECK state IN ('NO_LAUNCH', 'CREATING', 'CREATED', 'STARTING', 'RUNNING', 'STOPPING', 'EXITED', 'REMOVING', 'REMOVED', 'UNKNOWN')
+- `c4`: CHECK instance_ref IS NULL OR btrim(instance_ref) <> ''
+- `c5`: CHECK last_intent IN ('', 'CREATE', 'START', 'STOP', 'REMOVE') AND not_dispatched_intent IN ('', 'CREATE', 'START', 'STOP', 'REMOVE')
+- `c6`: CHECK last_dispatch IN ('', 'IN_FLIGHT', 'NOT_DISPATCHED', 'SETTLED', 'UNKNOWN')
+- `c7`: CHECK NOT (no_launch_proof AND terminal_proof)
+- `c8`: CHECK state <> 'NO_LAUNCH' OR valid no-launch proof fields
+- `c9`: CHECK state <> 'REMOVED' OR valid terminal cleanup and evidence fields
+- `c10`: CHECK wall_deadline_rfc3339_nano IS NULL OR btrim(wall_deadline_rfc3339_nano) <> ''
+- `c11`: CHECK retry_block_reason IS NULL OR (retry_block_reason IN ('ambiguous_start', 'ambiguous_stop', 'cpu_limit') AND instance_ref IS NOT NULL AND state NOT IN ('CREATING', 'NO_LAUNCH'))
+- `c12`: CHECK anchor_invocation_ref IS NULL OR (anchor_invocation_ref ~ '^[0-9a-f]{32}$' AND anchor_invocation_ref is nonzero AND state <> 'NO_LAUNCH')
+
+The trigger requires an initial create intent and validates subsequent transitions against the Stage 1 lifecycle. It preserves the deadline, desired policy, settled timeout marker, and retained evidence binding. Remove intent and terminal removal require matching metadata for active, uncompromised evidence.
+
+| Index | Definition | Query pattern it serves |
+| --- | --- | --- |
+| `container_attempt_journals_job_idx` | `(job_id, claim_epoch)` | Lookup container attempt journals for a job and claim epoch |
+
+### `container_attempt_evidence`
+
+- Primary key: `(evidence_key)`
+- `c1`: UNIQUE `(evidence_item_id)`
+- Foreign key `container_attempt_evidence_fk_evidence_item_id`: `(evidence_item_id)` -> `evidence_items (id)`, RESTRICT
+- Foreign key `container_attempt_evidence_fk_attempt_id`: `(attempt_id)` -> `job_attempt_authorities (attempt_id)`, RESTRICT
+- Foreign key `container_attempt_evidence_fk_job_id`: `(job_id)` -> `jobs (id)`, RESTRICT
+- `c2`: CHECK btrim(evidence_key) <> '' AND btrim(backend_key) <> '' AND btrim(instance_ref) <> '' AND btrim(content_digest) <> '' AND btrim(storage_key) <> '' AND btrim(proof_ref) <> ''
+- `c3`: CHECK claim_epoch >= 1 AND backend_generation >= 1 AND output_bytes >= 0
+- `c4`: CHECK octet_length(operation_digest) = 32 AND octet_length(payload_sha256) = 32
+
+The append-only trigger binds evidence to the same attempt, instance, and exit code in the journal, and to the redacted evidence item. The metadata transaction also records the capture audit event.
+
+| Index | Definition | Query pattern it serves |
+| --- | --- | --- |
+| `container_attempt_evidence_attempt_idx` | `(attempt_id)` | Lookup container evidence metadata by attempt |
+| `container_attempt_evidence_job_idx` | `(job_id, claim_epoch)` | Lookup container evidence metadata by job and claim epoch |
+
 ### `job_transitions`
 
 - Primary key: `(id)`

@@ -129,6 +129,24 @@ const (
 	ActionWait
 )
 
+// RetryBlockReason is the durable reason a protective cleanup bars retry.
+type RetryBlockReason string
+
+const (
+	RetryBlockAmbiguousStart RetryBlockReason = "ambiguous_start"
+	RetryBlockAmbiguousStop  RetryBlockReason = "ambiguous_stop"
+	RetryBlockCPU            RetryBlockReason = "cpu_limit"
+)
+
+func (r RetryBlockReason) Valid() bool {
+	switch r {
+	case "", RetryBlockAmbiguousStart, RetryBlockAmbiguousStop, RetryBlockCPU:
+		return true
+	default:
+		return false
+	}
+}
+
 // RetryInput is everything that the retry rule reads.
 type RetryInput struct {
 	Policy RetryPolicy
@@ -141,6 +159,7 @@ type RetryInput struct {
 	// TerminationConfirmed says that the process tree of the last attempt is
 	// confirmed gone.
 	TerminationConfirmed bool
+	RetryBlockReason     RetryBlockReason
 }
 
 // Outcome is the result of DecideRetry. FailureClass is set when the action is
@@ -177,6 +196,11 @@ func DecideRetry(in RetryInput) Outcome {
 		return Outcome{ActionFail, FailurePolicyDenial}
 	case in.Cause == CauseTimeout:
 		return Outcome{ActionFail, FailureTimedOut}
+	case in.RetryBlockReason != "":
+		if !in.TerminationConfirmed {
+			return Outcome{Action: ActionWait}
+		}
+		return Outcome{ActionFail, FailureNotRetryable}
 	case in.Cause != CauseLeaseLost && in.Cause != CauseExecution:
 		return Outcome{ActionFail, FailureNotRetryable}
 	case in.Risk == Intrusive:

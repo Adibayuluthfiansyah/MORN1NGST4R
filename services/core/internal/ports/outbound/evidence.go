@@ -58,6 +58,14 @@ type EvidenceStore interface {
 	RemoveTemporary(ctx context.Context, name string) error
 }
 
+// EvidencePublicationStore serializes file adoption and metadata publication
+// with the orphan sweep. The callback runs under a cross-process lock.
+type EvidencePublicationStore interface {
+	EvidenceStore
+	WithPublicationLock(context.Context, func() error) error
+	SyncPublication(context.Context) error
+}
+
 // StoredFile is an entry of the evidence directory. IsKey says that the name is
 // the id of an item, Temporary that it is the name of an unpublished write, and
 // Special that the entry is not a regular file (a link, a directory).
