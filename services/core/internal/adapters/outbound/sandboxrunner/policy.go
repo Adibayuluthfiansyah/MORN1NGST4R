@@ -32,6 +32,9 @@ var (
 	// ErrCleanupUnverified indicates termination, evidence retention, or
 	// post-remove absence verification could not be proved.
 	ErrCleanupUnverified = errors.New("sandboxrunner: cleanup unverified")
+	// ErrInvalidToolPayload indicates missing, malformed, or digest-mismatched
+	// executable bytes, argv, or environment at the runner boundary (S1.4, S11).
+	ErrInvalidToolPayload = errors.New("sandboxrunner: invalid or unverified tool payload")
 )
 
 // MountSpec describes one task-private tmpfs mount.

@@ -41,6 +41,7 @@ const (
 	CodeEvidencePurged       = "evidence_purged"
 	CodeEvidenceIntegrity    = "evidence_integrity_failed"
 	CodeProgramArchived      = "program_archived"
+	CodeAlertCauseUnresolved = "alert_cause_unresolved"
 )
 
 var messages = map[string]string{
@@ -72,6 +73,7 @@ var messages = map[string]string{
 	CodeEvidencePurged:       "The evidence content was purged.",
 	CodeEvidenceIntegrity:    "The evidence hash check failed or the content is missing.",
 	CodeProgramArchived:      "The program is archived and read-only.",
+	CodeAlertCauseUnresolved: "The alert cause is still unresolved and cannot be cleared yet.",
 }
 
 var retryable = map[string]bool{CodeRateLimited: true, CodeDatabaseUnavailable: true}

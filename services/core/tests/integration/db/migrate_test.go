@@ -32,7 +32,7 @@ func TestMigrationsApplyInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []int64{0, 1, 2, 3, 4, 5, 6, 7, 9, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23}
+	want := []int64{0, 1, 2, 3, 4, 5, 6, 7, 9, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24}
 	if len(got) != len(want) {
 		t.Fatalf("applied versions = %v, want %v", got, want)
 	}
@@ -57,7 +57,7 @@ func TestSchemaMatchesTheDataDictionary(t *testing.T) {
 		t.Fatal(err)
 	}
 	domain := regexp.MustCompile(`Domain: (\w+)\.`)
-	m3 := map[string]bool{"identity": true, "policy": true, "scope": true, "assessment": true, "authorization": true, "execution": true, "audit": true, "evidence": true}
+	m3 := map[string]bool{"identity": true, "policy": true, "scope": true, "assessment": true, "authorization": true, "execution": true, "audit": true, "evidence": true, "asset": true}
 	heading := regexp.MustCompile("(?m)^### `(\\w+)`$")
 	locs := heading.FindAllStringSubmatchIndex(string(text), -1)
 	var sections [][]string
@@ -89,8 +89,8 @@ func TestSchemaMatchesTheDataDictionary(t *testing.T) {
 		}
 		want[s[1]] = cols
 	}
-	if len(want) != 40 {
-		t.Fatalf("the data dictionary has %d tables in the implemented database domains, want 40", len(want))
+	if len(want) != 46 {
+		t.Fatalf("the data dictionary has %d tables in the implemented database domains, want 46", len(want))
 	}
 
 	rows, err := conn.Query(t.Context(), `

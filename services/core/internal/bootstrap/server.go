@@ -23,6 +23,7 @@ import (
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/adapters/outbound/passwordhash"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/adapters/outbound/persistence"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/adapters/outbound/recoverymarker"
+	alertsapp "github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/alerts"
 	authapp "github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/auth"
 	evidenceapp "github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/evidence"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/health"
@@ -120,6 +121,7 @@ func NewServer(cfg config.Config, logOut io.Writer, opts ...ServerOption) (*Serv
 		auth   *authapp.Service
 		evid   *evidenceapp.Service
 		labs   *labapp.Service
+		alerts *alertsapp.Service
 		files  *evidencefile.Store
 	)
 	if o.database {
@@ -167,6 +169,9 @@ func NewServer(cfg config.Config, logOut io.Writer, opts ...ServerOption) (*Serv
 			Store: labRepo, Tx: db.Transactor(), Reauth: auth, Audit: sink,
 			AddressPolicy: addrPolicy, NewID: ids.New, Now: time.Now,
 		})
+		alerts = alertsapp.New(alertsapp.Deps{
+			Store: db.SystemAlertStore(), Tx: db.Transactor(), Audit: sink, NewID: ids.New,
+		})
 	}
 	healthSvc := health.New(probes, readinessTimeout, logger)
 
@@ -181,6 +186,9 @@ func NewServer(cfg config.Config, logOut io.Writer, opts ...ServerOption) (*Serv
 	}
 	if evid != nil {
 		routerDeps.Evidence = evid
+	}
+	if alerts != nil {
+		routerDeps.Alerts = alerts
 	}
 	handler := router.New(routerDeps)
 

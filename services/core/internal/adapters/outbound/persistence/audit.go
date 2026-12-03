@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -80,12 +81,21 @@ func insertSystemAlert(ctx context.Context, q DBTX, kind, detail string) error {
 // lives in this file (the architecture test keeps the path single).
 type Alerts struct{ base }
 
-var _ outbound.SystemAlerts = Alerts{}
+var (
+	_ outbound.SystemAlerts     = Alerts{}
+	_ outbound.SystemAlertStore = Alerts{}
+)
 
 func (d *DB) SystemAlerts() outbound.SystemAlerts { return Alerts{base{d.pool}} }
 
+// SystemAlertStore returns the alert store for INT-02 (TD-M5-03).
+func (d *DB) SystemAlertStore() outbound.SystemAlertStore { return Alerts{base{d.pool}} }
+
 // NewAlerts returns the adapter over pool.
 func NewAlerts(pool *pgxpool.Pool) outbound.SystemAlerts { return Alerts{base{pool}} }
+
+// NewAlertStore returns the INT-02 SystemAlertStore adapter over pool.
+func NewAlertStore(pool *pgxpool.Pool) outbound.SystemAlertStore { return Alerts{base{pool}} }
 
 // Raise raises an alert of a kind that a person has to clear. The detail is
 // built by the caller from codes and ids, never from the text of an error.
@@ -95,6 +105,66 @@ func (a Alerts) Raise(ctx context.Context, kind string, detail map[string]any) e
 		return err
 	}
 	return insertSystemAlert(ctx, Querier(ctx, a.pool), kind, string(b))
+}
+
+// GetAlertForUpdate locks one system_alerts row inside the caller's transaction.
+func (a Alerts) GetAlertForUpdate(ctx context.Context, alertID string) (outbound.SystemAlertRecord, error) {
+	id, err := uuidOf(alertID)
+	if err != nil {
+		return outbound.SystemAlertRecord{}, outbound.ErrAlertNotFound
+	}
+	var (
+		rec       outbound.SystemAlertRecord
+		clearedBy *string
+	)
+	err = Querier(ctx, a.pool).QueryRow(ctx, `
+		SELECT id::text, kind, detail, raised_at, cleared_at, cleared_by::text
+		FROM morningstar.system_alerts
+		WHERE id = $1
+		FOR UPDATE
+	`, id).Scan(&rec.ID, &rec.Kind, &rec.Detail, &rec.CreatedAt, &rec.ClearedAt, &clearedBy)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return outbound.SystemAlertRecord{}, outbound.ErrAlertNotFound
+	}
+	if err != nil {
+		return outbound.SystemAlertRecord{}, wrap("load system alert", err)
+	}
+	if clearedBy != nil {
+		rec.ClearedBy = *clearedBy
+	}
+	return rec, nil
+}
+
+// ClearAlert marks an open system alert cleared inside the caller's transaction.
+func (a Alerts) ClearAlert(ctx context.Context, alertID, clearedBy string) (outbound.SystemAlertRecord, error) {
+	id, err := uuidOf(alertID)
+	if err != nil {
+		return outbound.SystemAlertRecord{}, outbound.ErrAlertNotFound
+	}
+	uid, err := uuidOf(clearedBy)
+	if err != nil {
+		return outbound.SystemAlertRecord{}, fmt.Errorf("invalid cleared_by: %w", err)
+	}
+	var (
+		rec    outbound.SystemAlertRecord
+		byText *string
+	)
+	err = Querier(ctx, a.pool).QueryRow(ctx, `
+		UPDATE morningstar.system_alerts
+		SET cleared_at = now(), cleared_by = $2
+		WHERE id = $1 AND cleared_at IS NULL
+		RETURNING id::text, kind, detail, raised_at, cleared_at, cleared_by::text
+	`, id, uid).Scan(&rec.ID, &rec.Kind, &rec.Detail, &rec.CreatedAt, &rec.ClearedAt, &byText)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return outbound.SystemAlertRecord{}, outbound.ErrAlertAlreadyCleared
+	}
+	if err != nil {
+		return outbound.SystemAlertRecord{}, wrap("clear system alert", err)
+	}
+	if byText != nil {
+		rec.ClearedBy = *byText
+	}
+	return rec, nil
 }
 
 // countsMap turns the counts of phase 1 into a detail object.

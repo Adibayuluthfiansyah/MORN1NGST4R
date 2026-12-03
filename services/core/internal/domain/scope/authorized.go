@@ -45,6 +45,8 @@ const (
 	PointE2
 	// PointE3 is the check immediately before a process is launched.
 	PointE3
+	// PointE4 is the promotion of a discovered asset to a testable target (M20, TD-M2-11).
+	PointE4
 )
 
 // String returns the stable name of the point.
@@ -56,6 +58,8 @@ func (p Point) String() string {
 		return "E2"
 	case PointE3:
 		return "E3"
+	case PointE4:
+		return "E4"
 	}
 	return "invalid"
 }

@@ -111,12 +111,12 @@ func verdictDeny(reason string) Verdict {
 // audits it.
 func Decide(in DecisionInput) Verdict {
 	op := in.Operation
-	if (in.Point != PointE1 && in.Point != PointE2 && in.Point != PointE3) ||
+	if (in.Point != PointE1 && in.Point != PointE2 && in.Point != PointE3 && in.Point != PointE4) ||
 		!validDecisionID(in.DecisionID) || in.Now.IsZero() || op.IsZero() {
 		return verdictDeny(ReasonInvalidInput)
 	}
-	// A claim and a launch are for a job. E1 comes before the job exists.
-	if in.Point != PointE1 && !validDecisionID(string(in.Job)) {
+	// A claim and a launch are for a job. E1 and E4 come before a job exists.
+	if in.Point != PointE1 && in.Point != PointE4 && !validDecisionID(string(in.Job)) {
 		return verdictDeny(ReasonInvalidInput)
 	}
 	now := in.Now.Round(0)
@@ -171,7 +171,7 @@ func Decide(in DecisionInput) Verdict {
 	current := approval.Binding{ValidationID: in.Validation.ID, ScopeVersionID: in.Policy.ScopeVersionID, PolicySnapshot: in.Policy.PolicySnapshot}
 	var aerr error
 	switch in.Point {
-	case PointE1:
+	case PointE1, PointE4:
 		aerr = ap.CheckUsable(op, current, now)
 	case PointE2:
 		aerr = ap.CheckClaim(in.Job, op, current, now)
