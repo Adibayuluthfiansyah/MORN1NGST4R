@@ -77,6 +77,8 @@ The operator opens the application, sees the recovery page (section 9), and subm
 
 For passive sources stored in the versioned `risk_overrides` policy, phase 1 supersedes the current version and writes a new version without `passiveSources`. Other fields are preserved. The recovery audit counts policy versions reset, and the previous version remains in the policy history.
 
+For AI, phase 1 disables enabled provider rows and revokes per-program consent in the same transaction. The recovery audit records both counts. A restored credential reference does not grant permission to transmit.
+
 If the audit insert in phase 1 fails, phase 1 rolls back completely and the installation stays in `recovery_required` (fail closed).
 
 **What is not repaired.** Scope rules, program rules and policy values are restored as they were in the backup. They may be older or newer than what the researcher last had. The reconciliation cannot know. The alert and the recovery page tell the researcher to review the scope, the policy and the lab list before validating again. Every authorization that depends on them was invalidated, so nothing runs on them until a new validation and approvals exist.

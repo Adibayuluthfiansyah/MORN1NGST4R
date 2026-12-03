@@ -151,6 +151,7 @@ Status: design proposal. This is a specification. No migration file exists or is
 
 ### 00011 `ai_and_integrations`
 
+- The credential and AI portion of this design ships as forward migration `00025_ai_and_credentials.sql` after 00024. It creates `credential_refs`, `ai_providers`, `program_provider_enablements`, `ai_transmissions`, `ai_outputs`, and `integration_checks`. Tool configuration and passive-source tables remain separate work. Raw credentials live in Secret Service. PostgreSQL stores references and audit-linked transmission metadata.
 - Purpose: Credential references, providers, enablements, transmissions, AI outputs, tools, passive sources, integration checks.
 - Milestone: M10, M12, M25
 - Tables created: `credential_refs`, `ai_providers`, `program_provider_enablements`, `ai_transmissions`, `ai_outputs`, `tool_configs`, `passive_source_enablements`, `integration_checks`

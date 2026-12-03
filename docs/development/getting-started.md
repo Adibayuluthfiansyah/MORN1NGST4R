@@ -107,6 +107,12 @@ The Go server reads only the process environment. It does not read `.env` files.
 
 An unknown `MORNINGSTAR_*` variable stops the server, so a misspelled setting is never ignored. The one exception is `MORNINGSTAR_API_ORIGIN`: it belongs to the web UI, so the Go server accepts it and ignores its value. One shared environment can therefore serve both processes. A rejected value is quoted in the message. No secret is read from the environment. If you change the API port, set `MORNINGSTAR_API_ORIGIN` before `next build`, because Next.js fixes rewrite destinations at build time.
 
+## Credential store (M25)
+
+The M25 credential adapter uses the unlocked Linux desktop Secret Service. It verifies that `DBUS_SESSION_BUS_ADDRESS` points to the user-owned `bus` socket inside a private `XDG_RUNTIME_DIR`. Credential access fails closed when this session is unavailable. These settings describe the session rather than containing credentials.
+
+To verify M25 on a disposable test key, run `MORNINGSTAR_REQUIRE_SECRET_SERVICE_TESTS=1 go test -race -count=1 -v ./internal/adapters/outbound/credentials` from `services/core` in an unlocked desktop session. The test creates an item under a generated reference, reads it back, deletes it, and confirms that the reference is missing again. The package also exercises the no-bus path with the real adapter.
+
 ## Authentication and account
 
 The account is created once, with a bootstrap secret that never leaves memory-backed storage.

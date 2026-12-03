@@ -15,6 +15,8 @@ import (
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/adapters/outbound/recoverymarker"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/recovery"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/domain/approval"
+	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/domain/identity"
+	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/infrastructure/ids"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/ports/inbound"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/ports/outbound"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/tests/integration/pgtest"
@@ -440,6 +442,19 @@ func TestGRecoveryNothingFromTheBackupSurvives(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess := c.SeedSession(t, b)
+	providerID, grantID := ids.New(), ids.New()
+	seedReauthGrantRow(t, c.Owner(t), b.UserID, sess, grantID, identity.PurposeProviderEnablement, map[string]any{"providerId": providerID})
+	if _, err := c.Owner(t).Exec(t.Context(), `
+		WITH saved AS (
+			INSERT INTO morningstar.ai_providers (id,name,adapter_kind,endpoint_url,declared_locality,enabled,created_by)
+			VALUES ($1,'fixture provider','loopback','http://127.0.0.1:8011/v1/chat/completions','loopback',true,$2)
+			RETURNING id
+		)
+		INSERT INTO morningstar.program_provider_enablements (program_id,provider_id,enabled_by,disclosure_hash,reauth_grant_id)
+		SELECT $3,id,$2,decode(repeat('aa',32),'hex'),$4 FROM saved
+	`, providerID, b.UserID, b.ProgramID, grantID); err != nil {
+		t.Fatal(err)
+	}
 	lab := c.SeedLab(t, b)
 	c.SetAssessmentStatus(t, b, "running")
 	if _, err := c.Owner(t).Exec(t.Context(), `UPDATE morningstar.assessments SET raw_evidence_capture = true WHERE id = $1`, b.AssessmentID); err != nil {
@@ -490,6 +505,9 @@ func TestGRecoveryNothingFromTheBackupSurvives(t *testing.T) {
 		{"validation", str(`SELECT status || '/' || invalidation_reason FROM morningstar.target_validations WHERE id = $1`, b.ValidationID), "invalidated/restore_recovery"},
 		{"lab registration", str(`SELECT status FROM morningstar.lab_registrations WHERE id = $1`, lab), "revoked"},
 		{"assessment", str(`SELECT status FROM morningstar.assessments WHERE id = $1`, b.AssessmentID), "paused"},
+		{"restored AI provider disabled", str(`SELECT enabled::text FROM morningstar.ai_providers WHERE id=$1`, providerID), "false"},
+		{"restored AI consent revoked", str(`SELECT (revoked_at IS NOT NULL)::text FROM morningstar.program_provider_enablements WHERE program_id=$1 AND provider_id=$2`, b.ProgramID, providerID), "true"},
+		{"restore audit counts AI authority changes", str(`SELECT (detail->'counts'->>'ai_providers_disabled') || '/' || (detail->'counts'->>'ai_provider_enablements_revoked') FROM morningstar.audit_events WHERE action='system.restore_recovered'`), "1/1"},
 		{"raw evidence capture", str(`SELECT raw_evidence_capture::text FROM morningstar.assessments WHERE id = $1`, b.AssessmentID), "false"},
 		{"active passive sources cleared", str(`SELECT (value ? 'passiveSources')::text FROM morningstar.policy_settings WHERE setting_key = 'risk_overrides' AND superseded_at IS NULL`), "false"},
 		{"other risk settings preserved", str(`SELECT (value ->> 'intrusiveEnabled') FROM morningstar.policy_settings WHERE setting_key = 'risk_overrides' AND superseded_at IS NULL`), "false"},
