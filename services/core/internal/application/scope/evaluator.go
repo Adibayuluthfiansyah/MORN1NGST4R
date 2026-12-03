@@ -62,8 +62,8 @@ type (
 // caller must not act on a decision that was not recorded. A refusal is a
 // Result that does not allow.
 func (e *Evaluator) Evaluate(ctx context.Context, r Request) (Result, error) {
-	if r.Point != scope.PointE2 && r.Point != scope.PointE3 && r.Point != scope.PointE4 {
-		return Result{}, errors.New("scope: the evaluator decides at E2, E3, and E4")
+	if r.Point != scope.PointE1 && r.Point != scope.PointE2 && r.Point != scope.PointE3 && r.Point != scope.PointE4 {
+		return Result{}, errors.New("scope: the evaluator decides at E1, E2, E3, and E4")
 	}
 	id := e.NewID()
 	in, loadErr := e.Inputs.Load(ctx, r.Job)

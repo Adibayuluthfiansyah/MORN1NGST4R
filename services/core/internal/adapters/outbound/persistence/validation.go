@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -216,6 +217,10 @@ func (r *ValidationRepo) GetValidation(ctx context.Context, validationID string)
 				it.ScopeReason = rsn[6:]
 			} else if len(rsn) > 8 && rsn[:8] == "address:" {
 				it.AddressReason = rsn[8:]
+			} else if len(rsn) > 5 && rsn[:5] == "port:" {
+				if p, err := strconv.ParseUint(rsn[5:], 10, 16); err == nil && p > 0 {
+					it.Port = uint16(p)
+				}
 			}
 		}
 		if matchedRule != nil {
