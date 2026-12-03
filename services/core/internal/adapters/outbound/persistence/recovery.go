@@ -182,6 +182,18 @@ func (r *Recovery) BeginReconcile(ctx context.Context, in outbound.ReconcileInpu
 				SELECT count(*) FROM a`, []any{in.ActorUserID, in.RequestID}},
 			{&counts.RecoveryCodesRevoked, "recovery codes", `WITH x AS (UPDATE morningstar.recovery_codes SET revoked_at = now() WHERE used_at IS NULL AND revoked_at IS NULL RETURNING 1) SELECT count(*) FROM x`, nil},
 			{&counts.BootstrapExpired, "bootstrap secrets", `WITH x AS (UPDATE morningstar.bootstrap_secrets SET superseded_at = now() WHERE consumed_at IS NULL AND superseded_at IS NULL RETURNING 1) SELECT count(*) FROM x`, nil},
+			{&counts.PassiveSourcePoliciesCleared, "passive source policy", `
+				WITH previous AS (
+					UPDATE morningstar.policy_settings SET superseded_at = now()
+					 WHERE setting_key = 'risk_overrides' AND superseded_at IS NULL
+					   AND jsonb_typeof(value) = 'object' AND value ? 'passiveSources'
+					 RETURNING setting_key, version_no, value
+				), reset AS (
+					INSERT INTO morningstar.policy_settings (id, setting_key, version_no, value, widening, changed_by, reason)
+					SELECT uuidv7(), setting_key, version_no + 1, value - 'passiveSources', false, $1, 'recovery_reset'
+					FROM previous RETURNING 1
+				)
+				SELECT count(*) FROM reset`, []any{in.ActorUserID}},
 			{&counts.RawCaptureCleared, "raw evidence capture", `WITH x AS (UPDATE morningstar.assessments SET raw_evidence_capture = false, updated_at = now(), version = version + 1 WHERE raw_evidence_capture RETURNING 1) SELECT count(*) FROM x`, nil},
 			{&counts.JobsCancelled, "queued jobs", `
 				WITH j AS (

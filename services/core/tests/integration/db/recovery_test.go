@@ -431,6 +431,14 @@ func TestGRecoveryCrashAfterEachPhase(t *testing.T) {
 // 8: after a reconciliation nothing from the backup is usable and no use count changed.
 func TestGRecoveryNothingFromTheBackupSurvives(t *testing.T) {
 	c, s, b := installed(t)
+	if _, err := c.Owner(t).Exec(t.Context(), `
+		INSERT INTO morningstar.policy_settings (id, setting_key, version_no, value, widening, changed_by, reason)
+		VALUES (uuidv7(), 'risk_overrides', 1,
+		        jsonb_build_object('intrusiveEnabled', false, 'passiveSources', jsonb_build_object($1::text, jsonb_build_array('source.example.test'))),
+		        false, $2, 'fixture saved policy')
+	`, b.ProgramID, b.UserID); err != nil {
+		t.Fatal(err)
+	}
 	sess := c.SeedSession(t, b)
 	lab := c.SeedLab(t, b)
 	c.SetAssessmentStatus(t, b, "running")
@@ -483,6 +491,9 @@ func TestGRecoveryNothingFromTheBackupSurvives(t *testing.T) {
 		{"lab registration", str(`SELECT status FROM morningstar.lab_registrations WHERE id = $1`, lab), "revoked"},
 		{"assessment", str(`SELECT status FROM morningstar.assessments WHERE id = $1`, b.AssessmentID), "paused"},
 		{"raw evidence capture", str(`SELECT raw_evidence_capture::text FROM morningstar.assessments WHERE id = $1`, b.AssessmentID), "false"},
+		{"active passive sources cleared", str(`SELECT (value ? 'passiveSources')::text FROM morningstar.policy_settings WHERE setting_key = 'risk_overrides' AND superseded_at IS NULL`), "false"},
+		{"other risk settings preserved", str(`SELECT (value ->> 'intrusiveEnabled') FROM morningstar.policy_settings WHERE setting_key = 'risk_overrides' AND superseded_at IS NULL`), "false"},
+		{"old enablement retained as history", str(`SELECT count(*)::text FROM morningstar.policy_settings WHERE setting_key = 'risk_overrides' AND superseded_at IS NOT NULL AND value ? 'passiveSources'`), "1"},
 		{"queued job", str(`SELECT state FROM morningstar.jobs WHERE id = $1`, liveJob), "cancelled"},
 		{"approval events", str(`SELECT count(*)::text FROM morningstar.approval_events WHERE reason_code = 'recovery_reset'`), "3"},
 		{"alert", str(`SELECT kind FROM morningstar.system_alerts`), "restore_recovered"},

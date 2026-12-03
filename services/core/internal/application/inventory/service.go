@@ -24,6 +24,7 @@ import (
 )
 
 type Deps struct {
+	ImportScope   outbound.SubdomainImportScope
 	Tx            outbound.Transactor
 	Store         outbound.InventoryStore
 	Evaluator     inbound.ScopeEvaluator // M7 application/scope evaluator (sole caller of scope.Decide)

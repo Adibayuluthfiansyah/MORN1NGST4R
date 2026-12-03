@@ -29,6 +29,7 @@ var catalog = map[Action]struct{}{
 	"assessment.targets_set":         {},
 	"assessment.updated":             {},
 	"assessment.validation_expired":  {},
+	"asset.imported":                 {},
 	"asset.promoted":                 {},
 	"audit.retry_exhausted":          {},
 	"auth.account_created":           {},

@@ -31,6 +31,9 @@ type InventoryRepo struct {
 // NewInventoryRepo returns the M20 PostgreSQL inventory adapter.
 func NewInventoryRepo(pool *pgxpool.Pool) *InventoryRepo { return &InventoryRepo{pool: pool} }
 
+// Inventory returns the inventory adapter for this process role.
+func (d *DB) Inventory() *InventoryRepo { return NewInventoryRepo(d.pool) }
+
 var _ outbound.InventoryStore = (*InventoryRepo)(nil)
 
 type observationPayloadEnvelope struct {
@@ -494,4 +497,26 @@ func normalizeDBOrigin(rawOrigin, jobID string) (dbOrigin, toolKey string) {
 		return "ai_inferred", toolKey
 	}
 	return "human_entered", toolKey
+}
+
+func (r *InventoryRepo) CheckSubdomainImportScope(ctx context.Context, userID, programID, assessmentID, root string) error {
+	if !inTx(ctx) {
+		return outbound.ErrSubdomainImportDenied
+	}
+	var allowed bool
+	err := Querier(ctx, r.pool).QueryRow(ctx, `
+		SELECT true
+		FROM morningstar.assessment_targets at
+		JOIN morningstar.assessments a ON a.id = at.assessment_id AND a.program_id = at.program_id
+		JOIN morningstar.programs p ON p.id = at.program_id
+		JOIN morningstar.targets t ON t.id = at.target_id AND t.program_id = at.program_id
+		WHERE p.owner_user_id = $1 AND p.id = $2 AND a.id = $3 AND t.canonical_value = $4
+		  AND p.status = 'active' AND a.status NOT IN ('completed', 'cancelled')
+		  AND at.removed_at IS NULL AND t.status = 'registered' AND t.kind = 'hostname'
+		FOR SHARE OF at, a, p, t
+	`, userID, programID, assessmentID, root).Scan(&allowed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return outbound.ErrSubdomainImportDenied
+	}
+	return err
 }

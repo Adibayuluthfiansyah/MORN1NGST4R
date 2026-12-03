@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -429,22 +430,72 @@ func (s *Service) CheckPassiveSourcesEnabled(ctx context.Context, programID stri
 	if !ok {
 		return outbound.ErrPassiveSourceNotEnabled
 	}
-	var cfg struct {
-		PassiveSources map[string][]string `json:"passiveSources"`
+	allowed, err := parsePassiveSourcePolicy(rec.ValueJSON)
+	if err != nil {
+		return err
 	}
-	if err := json.Unmarshal(rec.ValueJSON, &cfg); err != nil {
-		return outbound.ErrPolicyInvalid
-	}
-	allowed := make(map[string]bool, len(cfg.PassiveSources[programID]))
-	for _, d := range cfg.PassiveSources[programID] {
-		allowed[strings.ToLower(strings.TrimSpace(d))] = true
-	}
-	for _, reqDest := range declaredDestinations {
-		if !allowed[strings.ToLower(strings.TrimSpace(reqDest))] {
-			return fmt.Errorf("%w: %s", outbound.ErrPassiveSourceNotEnabled, reqDest)
+	for _, destination := range declaredDestinations {
+		canonical, ok := passiveDestination(destination)
+		if !ok || !allowed[programID][canonical] {
+			return outbound.ErrPassiveSourceNotEnabled
 		}
 	}
 	return nil
+}
+
+func parsePassiveSourcePolicy(raw []byte) (map[string]map[string]bool, error) {
+	var cfg map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &cfg); err != nil || cfg == nil {
+		return nil, outbound.ErrPolicyInvalid
+	}
+	const field = "passiveSources"
+	for key := range cfg {
+		// Recovery removes this exact JSON key. Reject case aliases so an
+		// older policy cannot silently retain authority after reconciliation.
+		if key != field && strings.EqualFold(key, field) {
+			return nil, outbound.ErrPolicyInvalid
+		}
+	}
+	var sourcesByProgram map[string][]string
+	if value, exists := cfg[field]; exists {
+		if err := json.Unmarshal(value, &sourcesByProgram); err != nil {
+			return nil, outbound.ErrPolicyInvalid
+		}
+	}
+	allowed := make(map[string]map[string]bool, len(sourcesByProgram))
+	for programID, destinations := range sourcesByProgram {
+		if strings.TrimSpace(programID) == "" {
+			return nil, outbound.ErrPolicyInvalid
+		}
+		sources := make(map[string]bool, len(destinations))
+		for _, destination := range destinations {
+			canonical, ok := passiveDestination(destination)
+			if !ok {
+				return nil, outbound.ErrPolicyInvalid
+			}
+			sources[canonical] = true
+		}
+		allowed[programID] = sources
+	}
+	return allowed, nil
+}
+
+// Host-only declarations and declarations with an explicit port are distinct.
+func passiveDestination(s string) (string, bool) {
+	host, port, err := net.SplitHostPort(s)
+	if err != nil {
+		canonical, err := scope.ParseHost(s)
+		return string(canonical), err == nil
+	}
+	canonical, err := scope.ParseHost(host)
+	if err != nil {
+		return "", false
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || n == 0 {
+		return "", false
+	}
+	return net.JoinHostPort(string(canonical), strconv.FormatUint(n, 10)), true
 }
 
 // EvaluatorPolicyState supplies the authoritative scope version ID,
@@ -706,6 +757,10 @@ func validateAndClassifyPolicyChange(key string, cur outbound.PolicySettingRecor
 			return n < oldN, nil
 		}
 		return false, nil
+	case "risk_overrides":
+		// Existing risk overrides still require fresh re-authentication.
+		_, err := parsePassiveSourcePolicy(newRaw)
+		return true, err
 	default:
 		// Any other setting change is treated as widening unless known narrowing.
 		return true, nil
