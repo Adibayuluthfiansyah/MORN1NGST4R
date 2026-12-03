@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/adapters/outbound/persistence"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/tests/integration/pgtest"
@@ -32,7 +34,7 @@ func TestMigrationsApplyInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []int64{0, 1, 2, 3, 4, 5, 6, 7, 9, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26}
+	want := []int64{0, 1, 2, 3, 4, 5, 6, 7, 9, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28}
 	if len(got) != len(want) {
 		t.Fatalf("applied versions = %v, want %v", got, want)
 	}
@@ -58,7 +60,7 @@ func TestSchemaMatchesTheDataDictionary(t *testing.T) {
 	}
 	domain := regexp.MustCompile(`Domain: (\w+)\.`)
 	m3 := map[string]bool{"identity": true, "policy": true, "scope": true, "assessment": true, "authorization": true, "execution": true, "audit": true, "evidence": true, "asset": true}
-	aiTables := map[string]bool{"credential_refs": true, "ai_providers": true, "program_provider_enablements": true, "ai_transmissions": true, "ai_outputs": true, "integration_checks": true}
+	implementedSlices := map[string]bool{"reports": true, "report_findings": true, "findings": true, "finding_transitions": true, "finding_evidence": true, "validation_records": true, "finding_verifications": true, "finding_verification_evidence": true, "credential_refs": true, "ai_providers": true, "program_provider_enablements": true, "ai_transmissions": true, "ai_outputs": true, "integration_checks": true}
 	heading := regexp.MustCompile("(?m)^### `(\\w+)`$")
 	locs := heading.FindAllStringSubmatchIndex(string(text), -1)
 	var sections [][]string
@@ -71,7 +73,7 @@ func TestSchemaMatchesTheDataDictionary(t *testing.T) {
 	}
 	for _, s := range sections {
 		d := domain.FindStringSubmatch(s[2])
-		if d == nil || (!m3[d[1]] && !aiTables[s[1]]) {
+		if d == nil || (!m3[d[1]] && !implementedSlices[s[1]]) {
 			continue
 		}
 		cols := map[string]col{}
@@ -90,8 +92,8 @@ func TestSchemaMatchesTheDataDictionary(t *testing.T) {
 		}
 		want[s[1]] = cols
 	}
-	if len(want) != 52 {
-		t.Fatalf("the data dictionary has %d tables in the implemented database domains, want 52", len(want))
+	if len(want) != 60 {
+		t.Fatalf("the data dictionary has %d tables in the implemented database domains, want 60", len(want))
 	}
 
 	rows, err := conn.Query(t.Context(), `
@@ -243,5 +245,37 @@ func TestSocketAndAuthenticationAreOwnerOnly(t *testing.T) {
 	if conn, err := pgx.ConnectConfig(context.Background(), cfg); err == nil {
 		_ = conn.Close(context.Background())
 		t.Error("a connection as an unmapped role succeeded")
+	}
+}
+
+func TestM22MigrationUpgradesFrom00026(t *testing.T) {
+	c := pgtest.Get(t)
+	admin := c.Admin(t)
+	const name = "m22_upgrade_from_26"
+	if _, err := admin.Exec(t.Context(), "CREATE DATABASE "+name+" OWNER ms_migrator"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = admin.Exec(context.Background(), "DROP DATABASE "+name+" WITH (FORCE)") })
+	cfg, err := pgx.ParseConfig("host=" + c.SocketDir + " user=ms_migrator dbname=" + name + " sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := stdlib.OpenDB(*cfg)
+	defer db.Close()
+	if err := goose.SetDialect("postgres"); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.UpToContext(t.Context(), db, pgtest.MigrationsDir(), 26); err != nil {
+		t.Fatal(err)
+	}
+	var present bool
+	if err := db.QueryRowContext(t.Context(), "SELECT to_regclass('morningstar.findings') IS NOT NULL").Scan(&present); err != nil || present {
+		t.Fatalf("findings at version 26: present=%v err=%v", present, err)
+	}
+	if err := goose.UpToContext(t.Context(), db, pgtest.MigrationsDir(), 27); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(t.Context(), "SELECT to_regclass('morningstar.finding_verification_evidence') IS NOT NULL AND to_regclass('morningstar.reports') IS NULL").Scan(&present); err != nil || !present {
+		t.Fatalf("M22 schema at version 27: expected finding evidence without reports, got %v, %v", present, err)
 	}
 }

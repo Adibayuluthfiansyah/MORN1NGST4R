@@ -29,6 +29,7 @@ import (
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/health"
 	labapp "github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/lab"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/recovery"
+	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/reporting"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/config"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/domain/audit"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/infrastructure/ids"
@@ -75,12 +76,13 @@ type Server struct {
 	http   *http.Server
 
 	// db and recovery are nil when the server runs WithoutDatabase.
-	db       *persistence.DB
-	recovery *recovery.Service
-	auth     *authapp.Service
-	evidence *evidenceapp.Service
-	labs     *labapp.Service
-	files    *evidencefile.Store
+	db          *persistence.DB
+	recovery    *recovery.Service
+	auth        *authapp.Service
+	evidence    *evidenceapp.Service
+	labs        *labapp.Service
+	files       *evidencefile.Store
+	reportFiles *evidencefile.Store
 }
 
 // ServerOption changes how NewServer composes the server.
@@ -115,14 +117,16 @@ func NewServer(cfg config.Config, logOut io.Writer, opts ...ServerOption) (*Serv
 	logger := logging.New(logOut, cfg.Log.Level, cfg.Log.Format)
 
 	var (
-		probes []outbound.ReadinessProbe
-		db     *persistence.DB
-		rec    *recovery.Service
-		auth   *authapp.Service
-		evid   *evidenceapp.Service
-		labs   *labapp.Service
-		alerts *alertsapp.Service
-		files  *evidencefile.Store
+		probes      []outbound.ReadinessProbe
+		db          *persistence.DB
+		rec         *recovery.Service
+		auth        *authapp.Service
+		evid        *evidenceapp.Service
+		labs        *labapp.Service
+		alerts      *alertsapp.Service
+		files       *evidencefile.Store
+		reportFiles *evidencefile.Store
+		reports     *reporting.Service
 	)
 	if o.database {
 		var err error
@@ -160,6 +164,13 @@ func NewServer(cfg config.Config, logOut io.Writer, opts ...ServerOption) (*Serv
 		evid = evidenceapp.New(evidenceapp.Deps{
 			Store: files, Repo: db.Evidence(), Audit: sink, Tx: db.Transactor(), NewID: ids.New, Now: time.Now, Logger: logger,
 		})
+		if reportFiles, err = evidencefile.New(cfg.Evidence.Dir+"-reports", cfg.Evidence.MaxBytes); err != nil {
+			_ = files.Close()
+			auth.Close()
+			db.Close()
+			return nil, fmt.Errorf("report store: %w", err)
+		}
+		reports = &reporting.Service{Store: db.Reports(), Files: reportFiles, Tx: db.Transactor(), Audit: sink, NewID: ids.New}
 		labRepo := db.Labs()
 		addrPolicy := addresspolicy.New(addresspolicy.Config{
 			OwnEndpoints:  serverOwnEndpoints{listen: cfg.HTTP.Listen},
@@ -187,20 +198,24 @@ func NewServer(cfg config.Config, logOut io.Writer, opts ...ServerOption) (*Serv
 	if evid != nil {
 		routerDeps.Evidence = evid
 	}
+	if reports != nil {
+		routerDeps.Reports = reports
+	}
 	if alerts != nil {
 		routerDeps.Alerts = alerts
 	}
 	handler := router.New(routerDeps)
 
 	return &Server{
-		cfg:      cfg,
-		logger:   logger,
-		db:       db,
-		recovery: rec,
-		auth:     auth,
-		evidence: evid,
-		labs:     labs,
-		files:    files,
+		cfg:         cfg,
+		logger:      logger,
+		db:          db,
+		recovery:    rec,
+		auth:        auth,
+		evidence:    evid,
+		labs:        labs,
+		files:       files,
+		reportFiles: reportFiles,
 		http: &http.Server{
 			Handler:           handler,
 			ReadHeaderTimeout: cfg.HTTP.ReadHeaderTimeout,
@@ -246,6 +261,9 @@ func (s *Server) Labs() *labapp.Service { return s.labs }
 func (s *Server) Close() {
 	if s.auth != nil {
 		s.auth.Close()
+	}
+	if s.reportFiles != nil {
+		_ = s.reportFiles.Close()
 	}
 	if s.files != nil {
 		_ = s.files.Close()

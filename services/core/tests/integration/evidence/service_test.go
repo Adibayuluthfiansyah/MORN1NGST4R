@@ -482,6 +482,31 @@ func TestACompromiseIsStickyAndOnlyAnAcknowledgedReadGetsBytes(t *testing.T) {
 	}
 }
 
+func TestPreVerificationEvidenceCheckCarriesScopeAndStickyIntegrity(t *testing.T) {
+	e := newEnv(t)
+	it := e.capture(t, "original fixture bytes")
+	check, err := e.svc.VerifyFresh(t.Context(), e.me, ids.New(), it.ID())
+	if err != nil || check.Result != evidence.ResultMatch || !check.IntegrityState.SupportsVerification() || check.CheckID == "" || check.CheckedAt.IsZero() ||
+		check.EvidenceID != it.ID() || check.ProgramID != it.ProgramID() || check.AssessmentID != it.AssessmentID() || check.SHA256 != it.SHA256() {
+		t.Fatalf("fresh check did not bind proof to stored evidence: %+v, %v", check, err)
+	}
+	if got := e.count(t, `SELECT count(*) FROM morningstar.evidence_integrity_checks WHERE id=$1 AND trigger='pre_verification'`, check.CheckID); got != 1 {
+		t.Fatalf("committed pre-verification checks = %d, want 1", got)
+	}
+	if err := os.WriteFile(e.path(it), []byte("modified fixture bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := e.svc.VerifyFresh(t.Context(), e.me, ids.New(), it.ID()); err != nil || changed.IntegrityState.SupportsVerification() {
+		t.Fatalf("changed fixture retained verification authority: %+v, %v", changed, err)
+	}
+	if err := os.WriteFile(e.path(it), []byte("original fixture bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if restored, err := e.svc.VerifyFresh(t.Context(), e.me, ids.New(), it.ID()); err != nil || restored.Result != evidence.ResultMatch || restored.IntegrityState.SupportsVerification() {
+		t.Fatalf("restoring bytes cleared the sticky compromise: %+v, %v", restored, err)
+	}
+}
+
 func TestAnAcknowledgementGivenInAdvanceDoesNotReleaseABrandNewFailure(t *testing.T) {
 	e := newEnv(t)
 	it := e.capture(t, "the original body")

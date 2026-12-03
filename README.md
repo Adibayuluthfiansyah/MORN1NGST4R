@@ -1,47 +1,38 @@
 # MORN1NGST4R
 
-An AI-assisted security assessment platform for independent bug bounty hunters and security researchers. Its philosophy is evidence-driven assessment with human-verified findings. A scanner result or an AI hypothesis never becomes a verified vulnerability by itself.
+MORN1NGST4R is an open-source workspace for security researchers to review evidence, verify findings, and prepare reports.
 
-License: Apache-2.0 (see `LICENSE`).
+A scanner result or an AI suggestion starts as a candidate. The researcher decides what the evidence supports.
 
-## Status
+## Try the demo
 
-**M0–M7 are merged.** The Go API and worker, PostgreSQL persistence, and Next.js shell support scope and approval evaluation, local authentication, audit, evidence integrity, and job leases, fencing, cancellation, and maintenance. The worker's default runner refuses tool execution.
+The [live demo](https://morn1ngst4r-lab-demo.familiarpark10.chatgpt.site) uses a fictional lab case. Inspect the evidence, record a review decision, and download a Markdown report. The walkthrough runs in your browser with sample data. [Demo source](demo/).
 
-The M8 candidate remains in qualification. Its rootless Podman sandbox probe and disposable PostgreSQL-in-Docker probe are feasibility evidence. The sandbox and revocation gates still require verification through the product adapter. See the [development guide](docs/development/getting-started.md#m8-candidate) for the current boundary.
+## Run on your computer
 
-The MVP runs locally on Linux with a Go API, a separate worker process, and a Next.js frontend.
+The local app is tested on Linux. You need Git, `make`, Go (recommended 1.27.4), Node.js 24 with npm, and PostgreSQL 18 with its command-line tools on your `PATH`. You can try the browser demo on any platform without installing these tools.
 
-## Where to read
+Clone the repo and set up the app and its local database once.
 
-| What | Where |
-| --- | --- |
-| Product definition and requirements | `.kiro/steering/product.md`, `docs/PRD.md` |
-| Security standards | `.kiro/steering/security.md` |
-| Architecture and repository structure | `.kiro/steering/architecture.md`, `.kiro/steering/structure.md` |
-| Technology decisions and versions | `.kiro/steering/tech.md` |
-| Decision records and the source-of-truth hierarchy | `docs/decisions/` |
-| Threat model | `docs/security/threat-model.md` |
-| Feasibility evidence | `docs/security/feasibility/` |
-| Implementation plan | `.kiro/specs/mvp/plan.md` |
-| Running and testing the code | `docs/development/getting-started.md` |
-
-## Checking the foundation
-
-```
-python3 scripts/validate-foundation.py
+```sh
+git clone https://github.com/Adibayuluthfiansyah/MORN1NGST4R.git
+cd MORN1NGST4R
+make deps-web
+make db-up
 ```
 
-It checks the decision register, document references, milestone dependencies, the ignore rules and a scan for secrets and local paths. It needs Python 3 and Git.
+From the repo folder, run `make run-server` in one terminal and `make run-web` in another. Open [the local app](http://127.0.0.1:3000).
 
-## Agent skills
+On first run, open [account setup](http://127.0.0.1:3000/bootstrap). Use the one-time setup secret from `$XDG_RUNTIME_DIR/morningstar/bootstrap-secret` and save the recovery code somewhere private. On later runs, use `make db-start` if the database is stopped, then start both terminals again.
 
-Contributors may use third-party agent skills as optional local tooling. They are installed locally, are git-ignored, and are not part of MORN1NGST4R. Building, running and testing the product does not need them. See `docs/development/agent-skills.md`.
+## Get involved
 
-## License and third-party material
+- [Read the development guide](docs/development/getting-started.md) for troubleshooting, configuration, and tests.
+- [Explore the Kiro specs](.kiro/specs/mvp/plan.md) to see the scope, decisions, and acceptance criteria.
+- [Open an issue](https://github.com/Adibayuluthfiansyah/MORN1NGST4R/issues) for project feedback or a bug report. Keep credentials, target details, and real evidence private.
 
-The project is licensed under the Apache License 2.0 (`LICENSE`). That license covers the material this project authored. It does not relicense third-party material. Third-party agent skills are local-only development tooling. They are not committed, not redistributed and not part of the product.
+MORN1NGST4R is under active development. Use the local application only for assessments you are authorized to perform.
 
-## Safety
+## License
 
-Use this project only against systems you own or are explicitly authorized to test. Never commit credentials, evidence, captured traffic or target data. `.gitignore` is set up to keep local data out of Git, and a pushed secret stays in Git history. Rotate any credential that is ever exposed.
+The [Apache License 2.0](LICENSE) applies to project-authored material and does not relicense third-party material.

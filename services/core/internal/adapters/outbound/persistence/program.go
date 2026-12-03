@@ -17,6 +17,9 @@ type ProgramRepo struct {
 	pool *pgxpool.Pool
 }
 
+// Programs returns the program and policy adapter for this process role.
+func (d *DB) Programs() *ProgramRepo { return NewProgramRepo(d.pool) }
+
 // NewProgramRepo constructs a ProgramRepo backed by pool.
 func NewProgramRepo(pool *pgxpool.Pool) *ProgramRepo {
 	return &ProgramRepo{pool: pool}

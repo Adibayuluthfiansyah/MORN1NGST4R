@@ -465,3 +465,30 @@ func TestAllowHeaderForAParameterisedRoute(t *testing.T) {
 		}
 	}
 }
+
+type reportRouteStub struct{ inbound.ReportService }
+
+func (reportRouteStub) Export(context.Context, inbound.Principal, string, string) ([]byte, error) {
+	return []byte("# Assessment report"), nil
+}
+
+func TestReportExportRequiresASessionAndReturnsAnAttachment(t *testing.T) {
+	h := build(Deps{Health: fakeHealthStub{}, Auth: &stubAuth{}, Reports: reportRouteStub{},
+		AllowedHosts: []string{goodHost}, AllowedOrigins: []string{goodOrigin}})
+	makeRequest := func(session bool) *http.Request {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/reports/00000000-0000-4000-8000-000000000001/content", nil)
+		req.Host = goodHost
+		if session {
+			req.AddCookie(&http.Cookie{Name: "ms_session", Value: "good"})
+		}
+		return req
+	}
+	if status, _, _ := do(h, makeRequest(false)); status != http.StatusUnauthorized {
+		t.Fatalf("anonymous report export status %d", status)
+	}
+	status, body, headers := do(h, makeRequest(true))
+	if status != http.StatusOK || body != "# Assessment report" || !strings.HasPrefix(headers.Get("Content-Disposition"), "attachment;") ||
+		headers.Get("Cache-Control") != "no-store" || headers.Get("Content-Type") != "application/octet-stream" {
+		t.Fatalf("report attachment = %d %q %v", status, body, headers)
+	}
+}

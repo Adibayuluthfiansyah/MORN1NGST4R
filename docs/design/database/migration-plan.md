@@ -140,6 +140,9 @@ Status: design proposal. This is a specification. No migration file exists or is
 
 ### 00010 `findings_and_reports`
 
+- The M22 portion ships as forward migration `00027_findings_and_verification.sql` after `00026`. It creates the six finding and verification tables below. M14 adds the report tables and status view in forward migration `00028_reports.sql`.
+- Report membership can be replaced only in an owned draft. The API may execute the guarded draft replacement function. Runtime roles have no direct DELETE grant. Final reports and links are immutable.
+- Finding status is projected by the transition trigger. Runtime roles have no direct update privilege on finding state or verification history. The worker can insert automated observations, transitions, evidence links, and recommendations, with human authority refused by the database.
 - Purpose: Findings, transitions, links, validation, verification, reports.
 - Milestone: M22 and M14
 - Tables created: `findings`, `finding_transitions`, `finding_evidence`, `validation_records`, `finding_verifications`, `finding_verification_evidence`, `reports`, `report_findings`
@@ -289,7 +292,7 @@ Roles: `ms_migrator` owns the schema and runs migrations. `ms_api` serves HTTP. 
 | audit_events | SELECT, INSERT | SELECT, INSERT | SELECT, INSERT (the event of its own purge, 00019). No role deletes audit rows: no number is approved (TD-M3-03) |
 | evidence_items | SELECT, INSERT | SELECT, INSERT | SELECT |
 | evidence_status, evidence_integrity_checks | SELECT, INSERT, UPDATE (status) | SELECT, INSERT, UPDATE (status) | SELECT, UPDATE (retention_state, purge columns) |
-| findings and finding history | SELECT, INSERT, UPDATE (status, verification_id) | INSERT of automated transitions and candidates only | none |
+| findings and finding history | SELECT and INSERT, with state projected by the transition trigger | SELECT and INSERT of automated findings, transitions, links and recommendations. No verification privileges | none |
 | assets and observations | SELECT | SELECT, INSERT, UPDATE (projection columns) | none |
 | Identity tables | SELECT, INSERT, UPDATE | none (`users.id` column SELECT only, for the recovery check, 00019) | none (sessions, grants and login attempts are purged only through the two functions of 00019) |
 

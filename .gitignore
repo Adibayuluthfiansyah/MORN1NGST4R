@@ -31,7 +31,12 @@
 # Adapted OpenCode project skills. Local only, derived from .kiro/skills/; not redistributed.
 .opencode/skills/
 .agents/
+# Local assistant configuration and review artifacts.
+/.codex/
+/.unslop-anything/
+/.unslopovich/
 # === 2. Secrets, credentials and local configuration (security.md section 6) ====================
+/.aws/
 .env
 .env.*
 *.env

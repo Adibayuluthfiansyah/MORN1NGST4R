@@ -6,6 +6,7 @@ import (
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/domain/audit"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/domain/evidence"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/ports/inbound"
+	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/ports/outbound"
 )
 
 // lookup resolves the item for a request that may reach its content: the item of
@@ -103,6 +104,40 @@ func (s *Service) Check(ctx context.Context, p inbound.Principal, requestID, id 
 		return evidence.CheckRecord{}, inbound.ErrEvidencePurged
 	}
 	return s.verify(ctx, rec.Item, evidence.TriggerManual, who, evidence.CheckActor{Kind: evidence.ActorUser, UserID: owner}, requestID)
+}
+
+// VerifyFresh returns a stored pre-verification check and its evidence scope.
+func (s *Service) VerifyFresh(ctx context.Context, p inbound.Principal, requestID, id string) (outbound.EvidenceIntegrityCheckResult, error) {
+	var result outbound.EvidenceIntegrityCheckResult
+	owner, who, rec, err := s.lookup(ctx, p, id)
+	if err != nil {
+		return result, err
+	}
+	if !p.Actor().IsHuman() || p.Actor().ID() != owner || p.SessionID() == "" {
+		return result, inbound.ErrUnauthenticated
+	}
+	if rec.ProgramArchived {
+		return result, inbound.ErrProgramArchived
+	}
+	if rec.Status.Retention != evidence.RetentionActive {
+		return result, inbound.ErrEvidencePurged
+	}
+	check, err := s.verify(ctx, rec.Item, evidence.TriggerPreVerification, who, evidence.CheckActor{Kind: evidence.ActorUser, UserID: owner}, requestID)
+	if err != nil {
+		return result, err
+	}
+	latest, err := s.Repo.Get(ctx, owner, id)
+	if err != nil {
+		return result, mapError(err)
+	}
+	if latest.Status.Retention != evidence.RetentionActive || latest.ProgramArchived {
+		return result, inbound.ErrEvidencePurged
+	}
+	return outbound.EvidenceIntegrityCheckResult{
+		EvidenceID: rec.Item.ID(), ProgramID: rec.Item.ProgramID(), AssessmentID: rec.Item.AssessmentID(),
+		CheckID: check.ID, SHA256: rec.Item.SHA256(), IntegrityState: latest.Status.Integrity,
+		Result: check.Result, CheckedAt: check.CheckedAt,
+	}, nil
 }
 
 // Open returns the content of an item after a fresh check (EVD-05). The file is
