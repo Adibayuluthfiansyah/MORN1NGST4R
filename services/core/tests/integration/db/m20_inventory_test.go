@@ -332,7 +332,7 @@ func TestM20PostgreSQLAdapterForwardMigrationGrantsFKsAppendOnlyAndRestart(t *te
 			t.Fatalf("morningstar.assets unexpectedly existed at 00023: %+v, %v", assetsBefore, err)
 		}
 
-		if err := goose.UpContext(t.Context(), sqldb, pgtest.MigrationsDir()); err != nil {
+		if err := goose.UpToContext(t.Context(), sqldb, pgtest.MigrationsDir(), 24); err != nil {
 			t.Fatalf("goose Up to 24: %v", err)
 		}
 		var vAfter int64

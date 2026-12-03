@@ -127,6 +127,8 @@ var rules = []rule{
 	// Narrow M9 egress enforcement HTTP adapters (D-40, D-41): net/http is
 	// permitted solely for egress enforcement; process creation (os/exec,
 	// syscall, plugin) remains forbidden.
+	// D-81 confines model HTTP transport to the AI outbound adapter.
+	{prefix: "internal/adapters/outbound/ai", internal: []string{"internal/ports/outbound", "internal/domain", "internal/platform"}, forbidStd: std()},
 	{prefix: "internal/adapters/outbound/egressclient", internal: []string{"internal/ports/outbound", "internal/domain", "internal/platform", "internal/infrastructure"}, forbidStd: std()},
 	{prefix: "internal/adapters/outbound/egressproxy", internal: []string{"internal/adapters/outbound/egressclient", "internal/ports/outbound", "internal/domain", "internal/platform", "internal/infrastructure"}, forbidStd: std()},
 	{prefix: "internal/infrastructure", internal: []string{"internal/infrastructure"}, forbidStd: std()},
@@ -150,6 +152,8 @@ var external = []struct {
 	{path: "github.com/jackc/pgx/v5", allowedIn: []string{"internal/adapters/outbound/persistence"}},
 	// Argon2id for passwords and recovery codes (D-68, P-48).
 	{path: "golang.org/x/crypto/argon2", allowedIn: []string{"internal/adapters/outbound/passwordhash"}},
+	// D-85 confines the Secret Service library to the Linux credential adapter.
+	{path: "github.com/zalando/go-keyring", allowedIn: []string{"internal/adapters/outbound/credentials"}},
 }
 
 // processCreation lists the packages that may call os.StartProcess or

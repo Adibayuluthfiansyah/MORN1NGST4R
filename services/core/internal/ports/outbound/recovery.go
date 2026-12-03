@@ -102,6 +102,8 @@ type ReconcileCounts struct {
 	LabsRevoked                  int `json:"lab_registrations_revoked"`
 	AssessmentsToDraft           int `json:"assessments_returned_to_draft"`
 	AssessmentsPaused            int `json:"assessments_paused"`
+	AIProviderEnablementsRevoked int `json:"ai_provider_enablements_revoked"`
+	AIProvidersDisabled          int `json:"ai_providers_disabled"`
 	PassiveSourcePoliciesCleared int `json:"passive_source_policies_cleared"`
 	RawCaptureCleared            int `json:"raw_evidence_capture_cleared"`
 	JobsCancelled                int `json:"jobs_cancelled"`

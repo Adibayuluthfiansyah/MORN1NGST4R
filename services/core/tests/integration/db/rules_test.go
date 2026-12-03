@@ -267,7 +267,8 @@ func TestAuditEventsAreAppendOnly(t *testing.T) {
 			wantCode(t, name+": "+stmt, err, sqlstateNoRight)
 		}
 	}
-	_, err := owner.Exec(ctx, `TRUNCATE morningstar.audit_events`)
+	// Include referencing tables so PostgreSQL reaches the append-only trigger.
+	_, err := owner.Exec(ctx, `TRUNCATE morningstar.audit_events CASCADE`)
 	wantCode(t, "owner TRUNCATE", err, sqlstateRestrict)
 
 	// A cutoff that a role sets for itself does not open a purge path.

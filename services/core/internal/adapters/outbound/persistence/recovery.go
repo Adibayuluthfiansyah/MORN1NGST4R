@@ -182,6 +182,12 @@ func (r *Recovery) BeginReconcile(ctx context.Context, in outbound.ReconcileInpu
 				SELECT count(*) FROM a`, []any{in.ActorUserID, in.RequestID}},
 			{&counts.RecoveryCodesRevoked, "recovery codes", `WITH x AS (UPDATE morningstar.recovery_codes SET revoked_at = now() WHERE used_at IS NULL AND revoked_at IS NULL RETURNING 1) SELECT count(*) FROM x`, nil},
 			{&counts.BootstrapExpired, "bootstrap secrets", `WITH x AS (UPDATE morningstar.bootstrap_secrets SET superseded_at = now() WHERE consumed_at IS NULL AND superseded_at IS NULL RETURNING 1) SELECT count(*) FROM x`, nil},
+			{&counts.AIProviderEnablementsRevoked, "AI provider consent", `WITH x AS (
+				UPDATE morningstar.program_provider_enablements SET revoked_at=now() WHERE revoked_at IS NULL RETURNING 1
+			) SELECT count(*) FROM x`, nil},
+			{&counts.AIProvidersDisabled, "AI providers", `WITH x AS (
+				UPDATE morningstar.ai_providers SET enabled=false, updated_at=now(), version=version+1 WHERE enabled RETURNING 1
+			) SELECT count(*) FROM x`, nil},
 			{&counts.PassiveSourcePoliciesCleared, "passive source policy", `
 				WITH previous AS (
 					UPDATE morningstar.policy_settings SET superseded_at = now()
