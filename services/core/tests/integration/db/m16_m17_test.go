@@ -297,9 +297,23 @@ func TestM16AndM17PostgreSQLProgramsPolicyAndLabLifecycle(t *testing.T) {
 	riskSub := map[string]any{"settingKey": "risk_overrides", "versionNo": 1}
 	seedReauthGrantRow(t, ownerPool, base.UserID, sessionID, riskGrantID, identity.PurposePolicyWidening, riskSub)
 	reauth.Issue(riskGrantID, identity.PurposePolicyWidening, riskSub)
+	for _, invalid := range []string{`" "`, `"*.example.test"`, `"source.example.test:0"`, `"https://source.example.test"`} {
+		if _, err := progSvc.UpdatePolicySetting(t.Context(), human, program.UpdatePolicyInput{
+			SettingKey: "risk_overrides", ValueJSON: []byte(`{"passiveSources":{"` + regProg.ProgramID + `":[` + invalid + `]}}`),
+			Reason: "reject malformed passive destination", ReauthGrantID: riskGrantID,
+		}); !errors.Is(err, outbound.ErrPolicyInvalid) {
+			t.Fatalf("set malformed passive source %s = %v, want ErrPolicyInvalid", invalid, err)
+		}
+	}
+	if _, err := progSvc.UpdatePolicySetting(t.Context(), human, program.UpdatePolicyInput{
+		SettingKey: "risk_overrides", ValueJSON: []byte(`{"PassiveSources":{"` + regProg.ProgramID + `":["source.example.test"]}}`),
+		Reason: "reject noncanonical passive-source keys", ReauthGrantID: riskGrantID,
+	}); !errors.Is(err, outbound.ErrPolicyInvalid) {
+		t.Fatalf("set noncanonical passive source key = %v, want ErrPolicyInvalid", err)
+	}
 	if _, err := progSvc.UpdatePolicySetting(t.Context(), human, program.UpdatePolicyInput{
 		SettingKey: "risk_overrides",
-		ValueJSON:  []byte(`{"intrusiveEnabled":true,"passiveSources":{"` + regProg.ProgramID + `":["crtsh.test"]}}`),
+		ValueJSON:  []byte(`{"intrusiveEnabled":true,"passiveSources":{"` + regProg.ProgramID + `":["crtsh.test","provider.example.test:443"]}}`),
 		Reason:     "enable passive source", ReauthGrantID: riskGrantID,
 	}); err != nil {
 		t.Fatalf("set risk_overrides: %v", err)
@@ -309,6 +323,17 @@ func TestM16AndM17PostgreSQLProgramsPolicyAndLabLifecycle(t *testing.T) {
 	}
 	if err := progSvc.CheckPassiveSourcesEnabled(t.Context(), regProg.ProgramID, []string{"crtsh.test", "undeclared.test"}); !errors.Is(err, outbound.ErrPassiveSourceNotEnabled) {
 		t.Fatalf("CheckPassiveSourcesEnabled(undeclared) = %v, want ErrPassiveSourceNotEnabled", err)
+	}
+	if err := progSvc.CheckPassiveSourcesEnabled(t.Context(), base.ProgramID, []string{"crtsh.test"}); !errors.Is(err, outbound.ErrPassiveSourceNotEnabled) {
+		t.Fatalf("CheckPassiveSourcesEnabled(other program) = %v, want ErrPassiveSourceNotEnabled", err)
+	}
+	if err := progSvc.CheckPassiveSourcesEnabled(t.Context(), regProg.ProgramID, []string{"provider.example.test:443"}); err != nil {
+		t.Fatalf("CheckPassiveSourcesEnabled(exact port) = %v", err)
+	}
+	for _, mismatch := range []string{"", "provider.example.test", "provider.example.test:8443"} {
+		if err := progSvc.CheckPassiveSourcesEnabled(t.Context(), regProg.ProgramID, []string{mismatch}); !errors.Is(err, outbound.ErrPassiveSourceNotEnabled) {
+			t.Fatalf("CheckPassiveSourcesEnabled(%q) = %v, want ErrPassiveSourceNotEnabled", mismatch, err)
+		}
 	}
 	stateAfter, err := progSvc.EvaluatorPolicyState(t.Context(), regProg.ProgramID)
 	if err != nil || !stateAfter.IntrusiveEnabled || stateAfter.PolicySnapshot == stateBefore.PolicySnapshot {

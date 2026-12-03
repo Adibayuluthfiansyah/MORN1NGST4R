@@ -74,3 +74,11 @@ type InventoryStore interface {
 
 // ErrPromotionScopeChanged means the E4 scope version is no longer active.
 var ErrPromotionScopeChanged = errors.New("inventory: evaluated scope version is no longer active")
+
+var ErrSubdomainImportDenied = errors.New("inventory: subdomain import is outside the assessment")
+
+// SubdomainImportScope checks that the actor owns the program and that the root
+// is a registered hostname attached to the assessment.
+type SubdomainImportScope interface {
+	CheckSubdomainImportScope(ctx context.Context, userID, programID, assessmentID, root string) error
+}

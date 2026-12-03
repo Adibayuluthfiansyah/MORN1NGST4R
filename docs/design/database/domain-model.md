@@ -155,6 +155,7 @@ Every state-changing endpoint writes exactly one event with its action name, out
 | `assessment.started` | ASM-08 | state change through the API |
 | `assessment.targets_set` | ASM-05 | state change through the API |
 | `assessment.updated` | ASM-04 | state change through the API |
+| `asset.imported` | Internal offline import | human import of saved subdomain observations |
 | `asset.promoted` | AST-06 | state change through the API |
 | `auth.account_created` | AUTH-02 | state change through the API |
 | `auth.login` | AUTH-03 | state change through the API |

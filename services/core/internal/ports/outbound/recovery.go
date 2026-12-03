@@ -94,20 +94,21 @@ type ReconcileInput struct {
 
 // ReconcileCounts is how many records phase 1 invalidated.
 type ReconcileCounts struct {
-	SessionsRevoked      int `json:"sessions_revoked"`
-	ReauthGrantsConsumed int `json:"reauth_grants_consumed"`
-	ApprovalsRevoked     int `json:"approvals_revoked"`
-	ApprovalsRejected    int `json:"approvals_rejected"`
-	ValidationsInvalid   int `json:"validations_invalidated"`
-	LabsRevoked          int `json:"lab_registrations_revoked"`
-	AssessmentsToDraft   int `json:"assessments_returned_to_draft"`
-	AssessmentsPaused    int `json:"assessments_paused"`
-	RawCaptureCleared    int `json:"raw_evidence_capture_cleared"`
-	JobsCancelled        int `json:"jobs_cancelled"`
-	JobsStopRequested    int `json:"jobs_stop_requested"`
-	AttemptsLost         int `json:"attempts_lost"`
-	RecoveryCodesRevoked int `json:"codes_invalidated"`
-	BootstrapExpired     int `json:"bootstrap_expired"`
+	SessionsRevoked              int `json:"sessions_revoked"`
+	ReauthGrantsConsumed         int `json:"reauth_grants_consumed"`
+	ApprovalsRevoked             int `json:"approvals_revoked"`
+	ApprovalsRejected            int `json:"approvals_rejected"`
+	ValidationsInvalid           int `json:"validations_invalidated"`
+	LabsRevoked                  int `json:"lab_registrations_revoked"`
+	AssessmentsToDraft           int `json:"assessments_returned_to_draft"`
+	AssessmentsPaused            int `json:"assessments_paused"`
+	PassiveSourcePoliciesCleared int `json:"passive_source_policies_cleared"`
+	RawCaptureCleared            int `json:"raw_evidence_capture_cleared"`
+	JobsCancelled                int `json:"jobs_cancelled"`
+	JobsStopRequested            int `json:"jobs_stop_requested"`
+	AttemptsLost                 int `json:"attempts_lost"`
+	RecoveryCodesRevoked         int `json:"codes_invalidated"`
+	BootstrapExpired             int `json:"bootstrap_expired"`
 }
 
 // ErrRecoveryChanged is returned when the recovery_state row is not the one the
