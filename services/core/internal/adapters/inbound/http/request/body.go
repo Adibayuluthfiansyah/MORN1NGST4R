@@ -17,8 +17,26 @@ const (
 	CookieAnon    = "ms_anon"
 	HeaderCSRF    = "X-CSRF-Token"
 
-	AuthBodyLimit = 16 << 10
+	AuthBodyLimit    = 16 << 10
+	maxCookieLookups = 8
 )
+
+// CookieValues returns up to maxCookieLookups non-empty values for name from
+// the request's Cookie header, preserving order. Checking every matching cookie
+// defends against a sibling localhost port planting a narrower-path decoy
+// cookie ahead of the genuine cookie (T-57).
+func CookieValues(c *gin.Context, name string) []string {
+	var out []string
+	for _, ck := range c.Request.Cookies() {
+		if ck.Name == name && ck.Value != "" {
+			out = append(out, ck.Value)
+			if len(out) >= maxCookieLookups {
+				break
+			}
+		}
+	}
+	return out
+}
 
 type BodyError int
 

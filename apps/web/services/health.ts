@@ -1,9 +1,8 @@
 /**
- * Typed client for the public health probe of the Go API.
- *
- * Hand-written on purpose. The generated client of plan milestone M13 waits
- * for gate G-openapi, and the health routes are not in the OpenAPI document.
+ * Typed client for the public health readiness probe of the Go API,
+ * backed by the P-43 OpenAPI-generated client (openapi-fetch + openapi-typescript).
  */
+import { createApiClient } from "./api-client";
 
 export type ApiState = "ready" | "not_ready" | "unreachable";
 
@@ -18,33 +17,28 @@ export interface ReadinessOptions {
 }
 
 /**
- * Asks the API whether it is ready. Only two answers count: 200 with a body
- * whose `status` is "ready", and 503 with `status` "not_ready". Any other
- * status, body, redirect, timeout or network error is "unreachable", so a
- * proxy error page can never read as healthy and a stalled request can never
- * leave the caller waiting.
+ * Asks the API whether it is ready via the generated client. Only two answers
+ * count: 200 with `{ status: "ready" }` and 503 with `{ status: "not_ready" }`.
+ * Any other status, body, redirect, timeout, or network error is "unreachable".
  */
 export async function fetchReadiness(
   fetchImpl: typeof fetch = fetch,
   { timeoutMs = READINESS_TIMEOUT_MS }: ReadinessOptions = {},
 ): Promise<ApiState> {
-  // The timer covers the body as well as the headers: the signal also aborts
-  // a response whose body stalls. It is cleared on every exit path.
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetchImpl(READINESS_PATH, {
-      method: "GET",
-      credentials: "omit", // the probe is public. Send no cookie.
+    const client = createApiClient(fetchImpl);
+    const { data, error, response } = await client.GET("/health/ready", {
+      credentials: "omit", // Public probe: send no cookie.
       cache: "no-store",
       redirect: "error",
       signal: controller.signal,
     });
-    const body: unknown = await response.json();
-    const status =
-      typeof body === "object" && body !== null && "status" in body ? (body as { status: unknown }).status : undefined;
-    if (response.status === 200 && status === "ready") return "ready";
-    if (response.status === 503 && status === "not_ready") return "not_ready";
+    if (response.status === 200 && data?.status === "ready") return "ready";
+    if (response.status === 503 && (error as { status?: unknown } | undefined)?.status === "not_ready") {
+      return "not_ready";
+    }
     return "unreachable";
   } catch {
     return "unreachable";

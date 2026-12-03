@@ -70,6 +70,7 @@ db-up: db-init db-start db-bootstrap db-migrate ## First-time setup: init, start
 sqlc: ## Regenerate the typed queries from migrations/ and queries/ (sqlc is run as a tool, pinned here)
 	cd $(CORE) && go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate
 
-validate: ## Run the documentation validators
+validate: ## Run the documentation and OpenAPI validators (requires make deps-web)
 	python3 scripts/validate-foundation.py
 	python3 scripts/validate-design.py
+	npm --prefix $(WEB) run validate:openapi

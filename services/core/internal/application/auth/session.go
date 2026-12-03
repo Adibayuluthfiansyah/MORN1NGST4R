@@ -93,15 +93,20 @@ func storableText(s string, n int) string {
 
 func (s *Service) SessionState(ctx context.Context, c inbound.Cookies) (inbound.SessionState, error) {
 	st := s.Recovery.State()
+	anonCandidates := c.AllAnons
+	if len(anonCandidates) == 0 && c.Anon != "" {
+		anonCandidates = []string{c.Anon}
+	}
 	anon := func(state inbound.StateKind) inbound.SessionState {
 		out := inbound.SessionState{Kind: state}
-		payload, ok := s.parseAnon(c.Anon)
-		if ok {
-			out.CSRFToken = s.anonCSRF(payload)
-			return out
+		for _, tok := range anonCandidates {
+			if payload, ok := s.parseAnon(tok); ok {
+				out.CSRFToken = s.anonCSRF(payload)
+				return out
+			}
 		}
 		out.NewAnonToken = s.newAnonToken()
-		payload, _ = s.parseAnon(out.NewAnonToken)
+		payload, _ := s.parseAnon(out.NewAnonToken)
 		out.CSRFToken = s.anonCSRF(payload)
 		return out
 	}
@@ -120,8 +125,12 @@ func (s *Service) SessionState(ctx context.Context, c inbound.Cookies) (inbound.
 	if n == 0 {
 		return anon(inbound.StateSetupRequired), nil
 	}
-	if c.Session != "" {
-		rec, raw, err := s.lookup(ctx, c.Session)
+	sessionCandidates := c.AllSessions
+	if len(sessionCandidates) == 0 && c.Session != "" {
+		sessionCandidates = []string{c.Session}
+	}
+	for _, tok := range sessionCandidates {
+		rec, raw, err := s.lookup(ctx, tok)
 		switch {
 		case err == nil:
 			u, found, err := s.Accounts.UserByID(ctx, rec.UserID)

@@ -50,6 +50,8 @@ tags:
     description: "Tools, passive sources and integration status"
   - name: "audit"
     description: "Audit"
+  - name: "health"
+    description: "Health"
 security:
   - sessionCookie: []
 paths:
@@ -646,6 +648,75 @@ paths:
           "$ref": "#/components/responses/Forbidden"
         "409":
           "$ref": "#/components/responses/Conflict"
+        "413":
+          "$ref": "#/components/responses/PayloadTooLarge"
+        "415":
+          "$ref": "#/components/responses/UnsupportedMediaType"
+        "422":
+          "$ref": "#/components/responses/Unprocessable"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+        "500":
+          "$ref": "#/components/responses/InternalError"
+        "503":
+          "$ref": "#/components/responses/Unavailable"
+      security:
+        - sessionCookie: []
+          csrfToken: []
+  "/account/recovery-code":
+    post:
+      operationId: "auth11"
+      summary: "Issue a new one-time recovery code to a signed-in user."
+      tags:
+        - "auth"
+      "x-endpoint-id": "AUTH-11"
+      "x-route-class": "RA"
+      "x-audit-event": "auth.recovery_code_rotated"
+      "x-rate-limit": "RL-WRITE"
+      "x-prd":
+        - "FR-AUTH-001"
+      "x-error-codes":
+        - "csrf_invalid"
+        - "database_unavailable"
+        - "forbidden"
+        - "host_denied"
+        - "internal_error"
+        - "invalid_request"
+        - "origin_denied"
+        - "payload_too_large"
+        - "rate_limited"
+        - "reauth_invalid"
+        - "reauth_required"
+        - "recovery_required"
+        - "session_expired"
+        - "unauthenticated"
+        - "unsupported_media_type"
+        - "validation_failed"
+      "x-scope-class": "Security-critical"
+      "x-milestone": "M13"
+      description: "Authorization: Valid server-side session; account-level resource; precondition: Grant purpose recovery_code_rotate. Replaces any live recovery code in one transaction and returns the new code once."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/RotateRecoveryCodeRequest"
+      responses:
+        "200":
+          description: "New one-time recovery code."
+          headers:
+            "X-Request-Id":
+              "$ref": "#/components/headers/XRequestId"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/RotateRecoveryCodeResponse"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthenticated"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
         "413":
           "$ref": "#/components/responses/PayloadTooLarge"
         "415":
@@ -7991,6 +8062,86 @@ paths:
           "$ref": "#/components/responses/Unavailable"
       security:
         - sessionCookie: []
+  "/health/live":
+    get:
+      operationId: "hlt01"
+      summary: "Liveness probe of the local API process."
+      tags:
+        - "health"
+      "x-endpoint-id": "HLT-01"
+      "x-route-class": "PUB"
+      "x-audit-event": "-"
+      "x-rate-limit": "RL-READ"
+      "x-prd":
+        - "NFR-REL-001"
+      "x-error-codes":
+        - "host_denied"
+        - "database_unavailable"
+      "x-scope-class": "MVP required"
+      "x-milestone": "M0"
+      description: "Public liveness probe. Never requires authentication or cookies."
+      responses:
+        "200":
+          description: "Process is live."
+          headers:
+            "X-Request-Id":
+              "$ref": "#/components/headers/XRequestId"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/HealthStatus"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "503":
+          description: "Process is not live."
+          headers:
+            "X-Request-Id":
+              "$ref": "#/components/headers/XRequestId"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/HealthStatus"
+      security: []
+  "/health/ready":
+    get:
+      operationId: "hlt02"
+      summary: "Readiness probe of the local API and database."
+      tags:
+        - "health"
+      "x-endpoint-id": "HLT-02"
+      "x-route-class": "PUB"
+      "x-audit-event": "-"
+      "x-rate-limit": "RL-READ"
+      "x-prd":
+        - "NFR-REL-001"
+      "x-error-codes":
+        - "host_denied"
+        - "database_unavailable"
+      "x-scope-class": "MVP required"
+      "x-milestone": "M0"
+      description: "Public readiness probe. Never requires authentication or cookies."
+      responses:
+        "200":
+          description: "Backend is ready."
+          headers:
+            "X-Request-Id":
+              "$ref": "#/components/headers/XRequestId"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/HealthStatus"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "503":
+          description: "Backend is not ready."
+          headers:
+            "X-Request-Id":
+              "$ref": "#/components/headers/XRequestId"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/HealthStatus"
+      security: []
 components:
   securitySchemes:
     sessionCookie:
@@ -8586,6 +8737,7 @@ components:
             - "passive_source_enablement"
             - "verification"
             - "password_change"
+            - "recovery_code_rotate"
         subject:
           type: "object"
           additionalProperties: true
@@ -8660,6 +8812,41 @@ components:
         currentPassword: "EXAMPLE-ONLY-NOT-A-SECRET"
         newPassword: "EXAMPLE-ONLY-NOT-A-SECRET"
         reauthGrantId: "018f0000-0000-7000-8000-000000000001"
+    RotateRecoveryCodeRequest:
+      type: "object"
+      additionalProperties: false
+      properties:
+        reauthGrantId:
+          type: "string"
+          format: "uuid"
+      required:
+        - "reauthGrantId"
+      example:
+        reauthGrantId: "0194b1a0-0000-7000-8000-000000000001"
+    RotateRecoveryCodeResponse:
+      type: "object"
+      properties:
+        recoveryCode:
+          type: "string"
+          description: "The new one-time recovery code shown once."
+      required:
+        - "recoveryCode"
+      example:
+        recoveryCode: "EXAMPLE-ONLY-NOT-A-SECRET"
+    HealthStatus:
+      type: "object"
+      properties:
+        status:
+          type: "string"
+          enum:
+            - "ok"
+            - "not_live"
+            - "ready"
+            - "not_ready"
+      required:
+        - "status"
+      example:
+        status: "ready"
     PolicySetting:
       type: "object"
       additionalProperties: false

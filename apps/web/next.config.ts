@@ -5,9 +5,8 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
   // The browser talks only to this origin. Requests to /api/v1/* are
-  // forwarded to the Go API on loopback (D-79). The Go server checks Host and
-  // Origin itself. Whether the Host that it sees through this rewrite is
-  // usable is a milestone M13 check, not settled here.
+  // forwarded to the Go API on loopback (D-79). The request proxy checks the
+  // browser Host before this rewrite. Go checks the upstream Host and Origin.
   async rewrites() {
     const apiOrigin = resolveApiOrigin(process.env);
     return [{ source: "/api/v1/:path*", destination: `${apiOrigin}/api/v1/:path*` }];

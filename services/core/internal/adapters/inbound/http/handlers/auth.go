@@ -158,9 +158,16 @@ func fail(c *gin.Context, err error) {
 }
 
 func (h *Auth) cookies(c *gin.Context) inbound.Cookies {
-	s, _ := c.Cookie(request.CookieSession)
-	a, _ := c.Cookie(request.CookieAnon)
-	return inbound.Cookies{Session: s, Anon: a}
+	allSessions := request.CookieValues(c, request.CookieSession)
+	allAnons := request.CookieValues(c, request.CookieAnon)
+	var s, a string
+	if len(allSessions) > 0 {
+		s = allSessions[0]
+	}
+	if len(allAnons) > 0 {
+		a = allAnons[0]
+	}
+	return inbound.Cookies{Session: s, Anon: a, AllSessions: allSessions, AllAnons: allAnons}
 }
 
 // State answers GET /session.
@@ -377,4 +384,23 @@ func (h *Auth) ChangePassword(c *gin.Context) {
 	}
 	setSession(c, s)
 	c.Status(http.StatusNoContent)
+}
+
+type rotateRecoveryCodeRequest struct {
+	ReauthGrantID string `json:"reauthGrantId"`
+}
+
+func (h *Auth) RotateRecoveryCode(c *gin.Context) {
+	var in rotateRecoveryCodeRequest
+	if !bind(c, &in) {
+		return
+	}
+	code, err := h.uc.RotateRecoveryCode(c.Request.Context(), middleware.PrincipalOf(c), inbound.RotateRecoveryCodeInput{
+		ReauthGrantID: in.ReauthGrantID, RequestID: requestID(c),
+	})
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"recoveryCode": code})
 }

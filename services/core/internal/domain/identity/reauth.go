@@ -24,12 +24,14 @@ const (
 	PurposePassiveSourceEnablement  Purpose = "passive_source_enablement"
 	PurposeVerification             Purpose = "verification"
 	PurposePasswordChange           Purpose = "password_change"
+	PurposeRecoveryCodeRotate       Purpose = "recovery_code_rotate"
 )
 
 var purposes = map[Purpose]bool{
 	PurposeApprovalIntrusive: true, PurposePolicyWidening: true, PurposeScopeWidening: true, PurposeLabRegistration: true,
 	PurposeExclusionAcknowledgement: true, PurposeRawEvidenceCapture: true, PurposeProviderEnablement: true,
 	PurposeToolRegistration: true, PurposePassiveSourceEnablement: true, PurposeVerification: true, PurposePasswordChange: true,
+	PurposeRecoveryCodeRotate: true,
 }
 
 func ParsePurpose(s string) (Purpose, bool) {
@@ -53,7 +55,7 @@ func SubjectHash(purpose Purpose, subject map[string]any) ([32]byte, error) {
 	if !purposes[purpose] || len(subject) > maxSubjectKeys {
 		return [32]byte{}, ErrInvalid
 	}
-	if purpose == PurposePasswordChange && len(subject) != 0 {
+	if (purpose == PurposePasswordChange || purpose == PurposeRecoveryCodeRotate) && len(subject) != 0 {
 		return [32]byte{}, ErrInvalid
 	}
 	keys := make([]string, 0, len(subject))

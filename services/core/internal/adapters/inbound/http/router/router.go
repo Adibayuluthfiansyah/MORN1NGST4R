@@ -128,6 +128,7 @@ func authRoutes(v1 *gin.RouterGroup, d Deps) {
 	g.POST("/sessions/:sessionId/revoke", session, writeLimit, origin, sessionCSRF, h.Revoke)
 	g.POST("/session/reauthenticate", jsonBody, session, reauthLimit, origin, sessionCSRF, h.Reauthenticate)
 	g.POST("/account/password", jsonBody, session, writeLimit, origin, sessionCSRF, h.ChangePassword)
+	g.POST("/account/recovery-code", jsonBody, session, writeLimit, origin, sessionCSRF, h.RotateRecoveryCode)
 
 	if d.Evidence != nil {
 		ev := handlers.NewEvidence(d.Evidence)

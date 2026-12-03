@@ -60,7 +60,7 @@ make run-worker    # worker: waits for the recovery check, then jobs and mainten
 make run-web       # web dev server on 127.0.0.1:3000
 make build-go      # services/core/bin/server and bin/worker
 make build-web     # next build
-make validate      # the two documentation validators
+make validate      # documentation checks and the OpenAPI schema validator
 make db-up         # first time: create the cluster, start it, create the roles, apply the migrations
 make db-start      # later sessions: start the cluster (make db-stop to stop it)
 make test-db       # the database integration tests (they use a throwaway cluster and fail without PostgreSQL 18)
@@ -162,7 +162,7 @@ Both routes are public and return one fixed status word, nothing about the host,
 
 ## The Host check and the Next.js rewrite
 
-The Go server validates the Host header of the request it receives, against the allow-list above. Browser traffic to the UI on `127.0.0.1:3000` reaches Go through the Next.js rewrite. Which Host Go receives in that case has not been independently verified. It may be the API's own host and port (set by the proxy) or the browser's original Host. Do not read the allow-list as validating the browser's original Host header.
+The Next.js request proxy checks the browser's loopback Host before rewriting any `/api/v1/*` request. This check also runs on prefetch requests. The rewrite sends the configured API host and port as Host, and leaves the browser Origin intact. Go applies its own Host allow-list, and validates Origin and CSRF on state-changing calls. `TestM13NextJSBrowserSecurity` measures Host and Origin through `next start`.
 
 One manual run on the reference host (Next.js 16.4.6 with `next start`, API on another loopback port) was answered with 200 by the default allow-list, which contains only the API's own host and port. That is a single observation. It is not a test and not a verification. DNS-rebinding and Host-header protection for the web origin (T-55, T-56) is therefore not established until the M13 test of D-79 passes. Direct requests to the API port are checked as described. The loopback-only binding and the allow-list stay required (D-86).
 
@@ -195,7 +195,6 @@ One manual run on the reference host (Next.js 16.4.6 with `next start`, API on a
 - Health endpoints. Kept in the MVP by D-86 (`docs/decisions/0004-health-endpoints-mvp-decision.md`), which supersedes D-80 for health endpoints. Metrics stay post-MVP.
 - Milestone. The scaffold is recorded in the plan as existing preparatory work and is not a milestone. M1 (the `scope` package) and M2 (the policy and approval domain) are implemented. It decides scope only. It does not decide readiness (D-89), and `Decision` does not name the deciding rule yet (D-91). See `docs/decisions/0005-m1-scope-engine-closure-decisions.md`.
 - `405 method_not_allowed` is in the error catalog of `docs/design/api/error-model.md`.
-- Host behavior through the Next.js rewrite is unverified (see the section above). Closing it is part of M13.
 - Toolchain selection. `mise.toml` pins Go 1.27.4 and Node 24.22.3. Install them once with `mise install go@1.27.4 node@24.22.3` and run commands through `mise exec -- make test`, or activate mise in your shell. mise is optional. Any installation of these versions works, and other installed versions are left alone.
 - Go toolchain. `govulncheck` (run with `go run golang.org/x/vuln/cmd/govulncheck@latest ./...`, not added to the module) reported GO-2026-6859 in `net/http` of go1.27.3. Under go1.27.4 it reports no vulnerability in the module graph.
 - Indirect modules. Gin v1.12.0 pulls older `x/net`, `quic-go`, `x/crypto`, `x/sys` and `x/text`. govulncheck flagged `x/net` v0.51.0 (fixed in v0.60.0) and `quic-go` v0.59.0 (fixed in v0.59.1). `go.mod` now pins `x/net` v0.62.0 (the `tech.md` pin) and `quic-go` v0.59.1, with the others moved by the resolver. A rescan found nothing else in the module graph. Gin's dependency tree is large for a health endpoint (it includes `quic-go`, `mongo-driver` and `sonic`). Gin is the owner's decision (D-02), so this is recorded, not changed.
