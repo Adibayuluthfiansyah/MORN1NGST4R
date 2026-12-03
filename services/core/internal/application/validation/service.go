@@ -269,10 +269,11 @@ func (s *Service) evaluateTarget(ctx context.Context, valID string, in RecordVal
 		ValidationID:       valID,
 		TargetID:           tgt.TargetID,
 		CanonicalValue:     tgt.CanonicalValue,
+		Port:               port,
 		Decision:           decision,
 		ScopeReason:        scopeReason,
 		AddressReason:      addrReason,
-		Reasons:            []string{"scope:" + scopeReason, "address:" + addrReason},
+		Reasons:            []string{"scope:" + scopeReason, "address:" + addrReason, fmt.Sprintf("port:%d", port)},
 		MatchedScopeRuleID: matchedRuleID,
 		LabRegistrationID:  labRegID,
 	}

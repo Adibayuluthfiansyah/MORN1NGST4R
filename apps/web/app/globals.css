@@ -524,3 +524,13 @@ a:hover {
     grid-template-columns: 1fr;
   }
 }
+
+.workflow-section-gap {
+  margin-top: var(--space-6);
+}
+
+.workflow-markdown-pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: var(--space-3) 0 0;
+}

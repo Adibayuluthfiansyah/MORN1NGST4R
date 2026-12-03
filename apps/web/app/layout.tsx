@@ -41,6 +41,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               <Link href="/account" className="shell-nav-link">
                 Account
               </Link>
+              <Link href="/workflow" className="shell-nav-link">
+                Workflow
+              </Link>
               <ApiStatus />
             </nav>
           </div>

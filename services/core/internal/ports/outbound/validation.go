@@ -38,6 +38,7 @@ type TargetValidationItemRecord struct {
 	ValidationID       string
 	TargetID           string
 	CanonicalValue     string
+	Port               uint16
 	Decision           string // "allow" or "deny"
 	ScopeReason        string
 	AddressReason      string

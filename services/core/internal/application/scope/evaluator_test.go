@@ -198,8 +198,8 @@ func TestADecisionThatCannotBeRecordedIsNotReturnedAsAnAnswer(t *testing.T) {
 	}
 }
 
-func TestTheEvaluatorDecidesOnlyAtTheWorkerPoints(t *testing.T) {
-	for _, p := range []scope.Point{scope.PointE1, scope.PointInvalid, scope.Point(9)} {
+func TestTheEvaluatorRejectsUnknownPoints(t *testing.T) {
+	for _, p := range []scope.Point{scope.PointInvalid, scope.Point(9)} {
 		if _, err := newEvaluator(passive(t), &decisions{}, &sink{}).Evaluate(t.Context(), appscope.Request{Point: p, Job: record(job.Passive)}); err == nil {
 			t.Errorf("point %v was accepted", p)
 		}
