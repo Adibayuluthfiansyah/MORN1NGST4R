@@ -29,8 +29,9 @@
 # Taste skill build and checker state (only created when its scripts run).
 .taste-skill/
 # Adapted OpenCode project skills. Local only, derived from .kiro/skills/; not redistributed.
-.opencode/skills/
+.opencode/
 .agents/
+
 # Local assistant configuration and review artifacts.
 /.codex/
 /.unslop-anything/
@@ -120,7 +121,9 @@ pg_dump*
 .pgdata/
 # Assessment workspaces, local evidence stores, generated reports and exports (root only).
 /evidence/
+/evidence-reports/
 /evidence-store/
+/evidence-store-reports/
 /workspaces/
 /jobs/
 /reports/
