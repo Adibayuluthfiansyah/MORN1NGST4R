@@ -172,3 +172,42 @@ func (s *Service) Reconcile(ctx context.Context, in inbound.ReconcileInput) (inb
 		StaleValidations: counts.ValidationsInvalidated, RevokedLabs: counts.LabsRevoked, CancelledJobs: counts.JobsCancelled, RecoveryCode: shown,
 	}, nil
 }
+
+// RotateRecoveryCode issues a fresh one-time recovery code to a signed-in user
+// (TD-M4-01). It requires a fresh re-authentication grant of purpose
+// recovery_code_rotate, revokes the previous live code and inserts the new code
+// in one transaction, and audits the event.
+func (s *Service) RotateRecoveryCode(ctx context.Context, p inbound.Principal, in inbound.RotateRecoveryCodeInput) (string, error) {
+	if in.ReauthGrantID == "" {
+		return "", inbound.ErrReauthRequired
+	}
+	fixed, err := identity.SubjectHash(identity.PurposeRecoveryCodeRotate, map[string]any{})
+	if err != nil {
+		return "", err
+	}
+	shown, codeHash, err := s.newRecoveryCode(ctx)
+	if err != nil {
+		return "", err
+	}
+	err = s.Tx.InTx(ctx, func(ctx context.Context) error {
+		if err := s.Consume(ctx, p, inbound.ReauthUse{
+			GrantID: in.ReauthGrantID, Purpose: identity.PurposeRecoveryCodeRotate, SubjectHash: fixed,
+		}); err != nil {
+			return err
+		}
+		if err := s.RecoveryCodes.RevokeLive(ctx, p.UserID()); err != nil {
+			return err
+		}
+		if err := s.RecoveryCodes.Insert(ctx, s.NewID(), p.UserID(), codeHash); err != nil {
+			return err
+		}
+		return s.auditUser(ctx, "auth.recovery_code_rotated", p.UserID(), in.RequestID, nil)
+	})
+	if errors.Is(err, inbound.ErrReauthInvalid) {
+		s.auditDenied(ctx, userActor(p), "auth.recovery_code_rotated", in.RequestID, "reauth_invalid")
+	}
+	if err != nil {
+		return "", s.mapStoreError(err)
+	}
+	return shown, nil
+}

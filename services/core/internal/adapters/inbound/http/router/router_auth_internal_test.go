@@ -99,6 +99,9 @@ func (s *stubAuth) ResetPassword(context.Context, inbound.RecoveryResetInput) (i
 func (s *stubAuth) ChangePassword(context.Context, inbound.Principal, inbound.ChangePasswordInput) (inbound.IssuedSession, error) {
 	return inbound.IssuedSession{}, s.hit()
 }
+func (s *stubAuth) RotateRecoveryCode(context.Context, inbound.Principal, inbound.RotateRecoveryCodeInput) (string, error) {
+	return "", s.hit()
+}
 func (s *stubAuth) Reconcile(context.Context, inbound.ReconcileInput) (inbound.ReconcileResult, error) {
 	return inbound.ReconcileResult{}, s.hit()
 }
@@ -141,6 +144,7 @@ var table = []route{
 	{"POST", "/api/v1/sessions/7a1c2b3d-0000-4000-8000-000000000001/revoke", "session", false, true, ""},
 	{"POST", "/api/v1/session/reauthenticate", "session", true, true, `{"subject":{}}`},
 	{"POST", "/api/v1/account/password", "session", true, true, ""},
+	{"POST", "/api/v1/account/recovery-code", "session", true, true, ""},
 	{"GET", "/api/v1/assessments/7a1c2b3d-0000-4000-8000-0000000000e1/evidence", "session", false, true, ""},
 	{"GET", "/api/v1/evidence/7a1c2b3d-0000-4000-8000-0000000000e2", "session", false, true, ""},
 	{"POST", "/api/v1/evidence/7a1c2b3d-0000-4000-8000-0000000000e2/integrity-checks", "session", false, true, ""},

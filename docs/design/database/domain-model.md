@@ -161,6 +161,7 @@ Every state-changing endpoint writes exactly one event with its action name, out
 | `auth.login` | AUTH-03 | state change through the API |
 | `auth.logout` | AUTH-04 | state change through the API |
 | `auth.password_changed` | AUTH-09 | state change through the API |
+| `auth.recovery_code_rotated` | AUTH-11 | state change through the API |
 | `auth.reauthenticated` | AUTH-07 | state change through the API |
 | `auth.recovery_reset` | AUTH-08 | state change through the API |
 | `auth.session_revoked` | AUTH-06 | state change through the API |

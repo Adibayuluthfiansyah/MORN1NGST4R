@@ -37,6 +37,7 @@ var catalog = map[Action]struct{}{
 	"auth.login_failed":              {},
 	"auth.logout":                    {},
 	"auth.password_changed":          {},
+	"auth.recovery_code_rotated":     {},
 	"auth.reauthenticated":           {},
 	"auth.recovery_reset":            {},
 	"auth.session_expired":           {},

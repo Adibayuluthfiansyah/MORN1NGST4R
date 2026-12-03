@@ -39,6 +39,7 @@ Precedence when more than one applies: Deferred, then Security-critical, then La
 | AUTH-08 | POST | `/recovery/reset` | Security-critical | M4 |  |
 | AUTH-10 | POST | `/system/recovery/reconcile` | Security-critical | M4 |  |
 | AUTH-09 | POST | `/account/password` | Security-critical | M4 |  |
+| AUTH-11 | POST | `/account/recovery-code` | Security-critical | M13 |  |
 | POL-01 | GET | `/policy/settings` | MVP required | M16 |  |
 | POL-02 | PUT | `/policy/settings/{settingKey}` | Security-critical | M16 |  |
 | POL-03 | GET | `/policy/settings/{settingKey}/versions` | Deferred | M16 | Redundant with the audit trail (every change records old and new value, D-53). Deferred. |
@@ -150,6 +151,8 @@ Precedence when more than one applies: Deferred, then Security-critical, then La
 | INT-01 | GET | `/integrations/status` | MVP required | M10 |  |
 | INT-02 | POST | `/system-alerts/{alertId}/clear` | Security-critical | M10 |  |
 | AUD-01 | GET | `/audit-events` | MVP required | M5 |  |
+| HLT-01 | GET | `/health/live` | MVP required | M0 |  |
+| HLT-02 | GET | `/health/ready` | MVP required | M0 |  |
 
 ## Internal use cases
 

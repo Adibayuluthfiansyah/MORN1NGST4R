@@ -12,20 +12,25 @@
     "build": "next build",
     "start": "next start -H 127.0.0.1 -p 3000",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "validate:openapi": "node -e \"import('@readme/openapi-parser').then(async ({validate}) => { const r = await validate('../../docs/design/api/openapi.yaml'); console.log(JSON.stringify(r)); if (!r.valid) process.exit(1); })\"",
+    "generate:api": "npm run validate:openapi && openapi-typescript ../../docs/design/api/openapi.yaml -o services/generated/openapi.d.ts"
   },
   "dependencies": {
     "next": "16.4.6",
+    "openapi-fetch": "0.17.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@readme/openapi-parser": "5.0.0",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
     "@types/node": "24.19.2",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "jsdom": "31.0.1",
+    "openapi-typescript": "7.13.0",
     "typescript": "5.9.3",
     "vitest": "5.1.0"
   }

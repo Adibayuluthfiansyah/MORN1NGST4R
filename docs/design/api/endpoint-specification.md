@@ -226,6 +226,28 @@ Success status codes: 200 for reads and actions, 201 for creation, 204 for logou
 | Security considerations | The re-authentication grant is consumed in the same transaction as the guarded change. |
 | PRD requirements | FR-AUTH-001 |
 
+#### AUTH-11 POST `/api/v1/account/recovery-code`
+
+| Property | Value |
+| --- | --- |
+| Purpose | Issue a new one-time recovery code to a signed-in user. |
+| Authentication | Session cookie `ms_session` |
+| Authorization | Valid server-side session; account-level resource; precondition: Grant purpose recovery_code_rotate |
+| Re-authentication | Yes, purpose `recovery_code_rotate`, always |
+| CSRF | Yes |
+| Request headers | `Host` (allow-listed), `Accept: application/json`, `Cookie: ms_session`, `Origin` (required, allow-listed), `X-CSRF-Token`, `Content-Type: application/json` |
+| Path parameters | none |
+| Query parameters | none |
+| Request schema | `RotateRecoveryCodeRequest` |
+| Response schema | `RotateRecoveryCodeResponse` |
+| Success status | 200 |
+| Error responses | 400 `invalid_request`, 401 `session_expired`, 401 `unauthenticated`, 403 `csrf_invalid`, 403 `forbidden`, 403 `host_denied`, 403 `origin_denied`, 403 `reauth_invalid`, 403 `reauth_required`, 413 `payload_too_large`, 415 `unsupported_media_type`, 422 `validation_failed`, 429 `rate_limited`, 500 `internal_error`, 503 `database_unavailable`, 503 `recovery_required` |
+| Idempotency | State-guarded. Reusing the consumed re-authentication grant returns `reauth_invalid`. |
+| Audit event | `auth.recovery_code_rotated` (same transaction; a denial is audited in its own transaction) |
+| Rate limit | RL-WRITE (60 per minute per session) |
+| Security considerations | Replaces any live recovery code and consumes the fresh `recovery_code_rotate` grant in one transaction; the new code is shown once. |
+| PRD requirements | FR-AUTH-001 |
+
 ## Security policy
 
 #### POL-01 GET `/api/v1/policy/settings`
@@ -2627,4 +2649,50 @@ Success status codes: 200 for reads and actions, 201 for creation, 204 for logou
 | Rate limit | RL-READ (300 per minute per session) |
 | Security considerations | Read only. The detail field is already redacted at write time. Reading audit events is not itself audited (DQ-13). |
 | PRD requirements | FR-AUDIT-001 |
+
+## Health
+
+#### HLT-01 GET `/api/v1/health/live`
+
+| Property | Value |
+| --- | --- |
+| Purpose | Liveness probe of the local API process. |
+| Authentication | None (public route) |
+| Authorization | Public route. Host allow-list. State precondition: none |
+| Re-authentication | No |
+| CSRF | No (safe method) |
+| Request headers | `Host` (allow-listed), `Accept: application/json` |
+| Path parameters | none |
+| Query parameters | none |
+| Request schema | none |
+| Response schema | `HealthStatus` |
+| Success status | 200 |
+| Error responses | 403 `host_denied`, 503 `database_unavailable` |
+| Idempotency | Naturally idempotent (read only). |
+| Audit event | none (read only) |
+| Rate limit | RL-READ (public probe) |
+| Security considerations | Never requires cookies or authentication; returns only fixed status strings (`ok` or `not_live`). |
+| PRD requirements | NFR-REL-001 |
+
+#### HLT-02 GET `/api/v1/health/ready`
+
+| Property | Value |
+| --- | --- |
+| Purpose | Readiness probe of the local API and database. |
+| Authentication | None (public route) |
+| Authorization | Public route. Host allow-list. State precondition: none |
+| Re-authentication | No |
+| CSRF | No (safe method) |
+| Request headers | `Host` (allow-listed), `Accept: application/json` |
+| Path parameters | none |
+| Query parameters | none |
+| Request schema | none |
+| Response schema | `HealthStatus` |
+| Success status | 200 |
+| Error responses | 403 `host_denied`, 503 `database_unavailable` |
+| Idempotency | Naturally idempotent (read only). |
+| Audit event | none (read only) |
+| Rate limit | RL-READ (public probe) |
+| Security considerations | Never requires cookies or authentication; returns only fixed status strings (`ready` or `not_ready`) and `Retry-After: 5` on 503. |
+| PRD requirements | NFR-REL-001 |
 

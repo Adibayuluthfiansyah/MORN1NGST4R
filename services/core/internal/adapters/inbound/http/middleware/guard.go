@@ -126,29 +126,41 @@ func JSONBody(limit int64) gin.HandlerFunc {
 }
 
 // Session resolves the ms_session cookie. Everything below it sees a Principal.
+// Multiple ms_session cookies are checked in order so a narrower-path decoy
+// planted by a sibling localhost port cannot shadow a valid session (T-57).
 func Session(auth inbound.Auth) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		token, err := c.Cookie(request.CookieSession)
-		if err != nil || token == "" {
+		tokens := request.CookieValues(c, request.CookieSession)
+		if len(tokens) == 0 {
 			response.Error(c, http.StatusUnauthorized, response.CodeUnauthenticated)
 			return
 		}
-		p, err := auth.Authenticate(c.Request.Context(), token)
-		if err != nil {
-			switch {
-			case errors.Is(err, inbound.ErrSessionExpired):
-				response.Error(c, http.StatusUnauthorized, response.CodeSessionExpired)
-			case errors.Is(err, inbound.ErrUnauthenticated):
-				response.Error(c, http.StatusUnauthorized, response.CodeUnauthenticated)
-			case errors.Is(err, inbound.ErrDatabaseUnavailable):
-				response.Error(c, http.StatusServiceUnavailable, response.CodeDatabaseUnavailable)
-			default:
-				response.Error(c, http.StatusInternalServerError, response.CodeInternal)
+		var lastErr error
+		var sawExpired bool
+		for _, token := range tokens {
+			p, err := auth.Authenticate(c.Request.Context(), token)
+			if err == nil {
+				c.Set(principalKey, p)
+				c.Next()
+				return
 			}
-			return
+			if errors.Is(err, inbound.ErrDatabaseUnavailable) {
+				response.Error(c, http.StatusServiceUnavailable, response.CodeDatabaseUnavailable)
+				return
+			}
+			if errors.Is(err, inbound.ErrSessionExpired) {
+				sawExpired = true
+			}
+			lastErr = err
 		}
-		c.Set(principalKey, p)
-		c.Next()
+		switch {
+		case sawExpired:
+			response.Error(c, http.StatusUnauthorized, response.CodeSessionExpired)
+		case errors.Is(lastErr, inbound.ErrUnauthenticated):
+			response.Error(c, http.StatusUnauthorized, response.CodeUnauthenticated)
+		default:
+			response.Error(c, http.StatusInternalServerError, response.CodeInternal)
+		}
 	}
 }
 
@@ -183,14 +195,17 @@ func CSRFSession() gin.HandlerFunc {
 }
 
 // CSRFAnon compares X-CSRF-Token with the token bound to the ms_anon cookie. It
-// protects the public state-changing routes against login CSRF.
+// protects the public state-changing routes against login CSRF and checks every
+// ms_anon cookie value so a planted sibling-port cookie cannot shadow it (T-57).
 func CSRFAnon(auth inbound.Auth) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		anon, _ := c.Cookie(request.CookieAnon)
-		if anon == "" || !auth.ValidAnonCSRF(anon, c.GetHeader(request.HeaderCSRF)) {
-			response.Error(c, http.StatusForbidden, response.CodeCSRFInvalid)
-			return
+		presented := c.GetHeader(request.HeaderCSRF)
+		for _, anon := range request.CookieValues(c, request.CookieAnon) {
+			if auth.ValidAnonCSRF(anon, presented) {
+				c.Next()
+				return
+			}
 		}
-		c.Next()
+		response.Error(c, http.StatusForbidden, response.CodeCSRFInvalid)
 	}
 }

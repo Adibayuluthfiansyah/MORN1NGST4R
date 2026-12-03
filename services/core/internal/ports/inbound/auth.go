@@ -88,8 +88,10 @@ type RecoveryInfo struct {
 }
 
 type Cookies struct {
-	Session string
-	Anon    string
+	Session     string
+	Anon        string
+	AllSessions []string
+	AllAnons    []string
 }
 
 type SessionState struct {
@@ -192,6 +194,11 @@ type ChangePasswordInput struct {
 	ClientKey, UserAgent, RequestID string
 }
 
+type RotateRecoveryCodeInput struct {
+	ReauthGrantID string
+	RequestID     string
+}
+
 // Auth is the authentication use case that the HTTP adapter calls.
 type Auth interface {
 	Gate() Gate
@@ -207,6 +214,7 @@ type Auth interface {
 	Reauthenticate(ctx context.Context, p Principal, in ReauthInput) (ReauthGrant, error)
 	ResetPassword(ctx context.Context, in RecoveryResetInput) (RecoveryResetResult, error)
 	ChangePassword(ctx context.Context, p Principal, in ChangePasswordInput) (IssuedSession, error)
+	RotateRecoveryCode(ctx context.Context, p Principal, in RotateRecoveryCodeInput) (string, error)
 	Reconcile(ctx context.Context, in ReconcileInput) (ReconcileResult, error)
 }
 

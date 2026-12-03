@@ -53,7 +53,7 @@ export function ApiStatus({ check = () => fetchReadiness(), retryMs = RETRY_MS }
   }, []);
 
   return (
-    <p role="status" data-state={state}>
+    <p role="status" data-state={state} className="status-pill">
       {LABELS[state]}
     </p>
   );

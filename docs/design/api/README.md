@@ -17,7 +17,7 @@ Status: design proposal for owner review. **No route, handler, service, reposito
 
 ## Summary
 
-- 118 endpoints in OpenAPI across 14 domains, 140 schemas, 3 deferred endpoints (not in OpenAPI), 9 internal worker use cases that are never routes.
+- 121 endpoints in OpenAPI across 15 domains, 143 schemas, 3 deferred endpoints (not in OpenAPI), 9 internal worker use cases that are never routes.
 - Route classes: public pre-session (5), authenticated read (53), authenticated state change (47), state change that consumes a re-authentication grant (13). Counts by domain are in the inventory, counts by scope class in `endpoint-classification.md`.
 - Authentication is the server-side session only. No API token exists (D-60). The human is the only actor. AI, the worker and tools cannot reach the API (API-17).
 - Every non-GET route needs the CSRF token and an allow-listed Origin. Every state-changing route has exactly one audit event.
@@ -56,14 +56,14 @@ Status: design proposal for owner review. **No route, handler, service, reposito
 
 ## OpenAPI validation status
 
-The four results are reported separately by `scripts/validate-design.py` and must not be confused.
+`make validate` runs the repository design checks and the OpenAPI schema validator as separate steps. Run `make deps-web` first with the pinned Node toolchain.
 
 | Result | Status |
 | --- | --- |
 | YAML parse (Ruby's bundled YAML library) | PASS when the validator reports it |
 | Structural checks written for this project (required top-level fields, operation IDs, responses, security, path parameters, endpoint list equals the inventory, request schemas reject unknown fields) | PASS when the validator reports it |
 | Internal `$ref` resolution | PASS when the validator reports it |
-| **Official OpenAPI 3.1 schema validation** | **NOT VALIDATED AGAINST OFFICIAL OPENAPI 3.1 SCHEMA.** No OpenAPI validator or copy of the official schema is installed in the working environment and installing one is not allowed in this phase. |
+| **OpenAPI 3.1 schema validation** | `npm --prefix apps/web run validate:openapi` reports its result using the pinned `@readme/openapi-parser@5.0.0` and its bundled OpenAPI 3.1 schema. |
 
-**Gate G-openapi (before any code generation, milestone M16):** validate `docs/design/api/openapi.yaml` against the official OpenAPI 3.1 JSON Schema (`https://spec.openapis.org/oas/3.1/schema/2022-10-07`) with a JSON Schema 2020-12 validator, or with an OpenAPI linter that bundles it, for example `npx @redocly/cli lint docs/design/api/openapi.yaml` or `openapi-generator validate -i docs/design/api/openapi.yaml`. Record the tool, its version, the command and the result in the plan. Do not generate server or client code until that gate passes. These commands were **not run** in this task.
+**Gate G-openapi (before any code generation, milestone M16):** `npm --prefix apps/web run generate:api` runs the schema check before generating the TypeScript client. Record the tool, version, command, and actual result when updating the contract. The same gate applies before server code generation.
 

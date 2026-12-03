@@ -8,7 +8,7 @@ Route classes: **PUB** public before a session (still protected by Host, Origin 
 
 | Domain | Endpoints | PUB | R | W | RA |
 | --- | --- | --- | --- | --- | --- |
-| Authentication and account | 10 | 5 | 1 | 3 | 1 |
+| Authentication and account | 11 | 5 | 1 | 3 | 2 |
 | Security policy | 2 | 0 | 1 | 0 | 1 |
 | Programs | 7 | 0 | 3 | 4 | 0 |
 | Targets, scope, labs and target authorization | 19 | 0 | 11 | 5 | 3 |
@@ -22,7 +22,8 @@ Route classes: **PUB** public before a session (still protected by Host, Origin 
 | AI providers and tasks | 10 | 0 | 4 | 4 | 2 |
 | Tools, passive sources and integration status | 9 | 0 | 3 | 3 | 3 |
 | Audit | 1 | 0 | 1 | 0 | 0 |
-| **Total** | **118** | 5 | 53 | 47 | 13 |
+| Health | 2 | 2 | 0 | 0 | 0 |
+| **Total** | **121** | 7 | 53 | 47 | 14 |
 
 ## Endpoints in OpenAPI
 
@@ -40,6 +41,7 @@ Route classes: **PUB** public before a session (still protected by Host, Origin 
 | AUTH-08 | POST | `/recovery/reset` | PUB | Reset the password with the one-time recovery code. | FR-AUTH-001 |
 | AUTH-10 | POST | `/system/recovery/reconcile` | PUB | After a detected restore, run the reconciliation that invalidates old authority and starts a new recovery generation. Needs the account password. | FR-AUTH-001, FR-APPROVAL-003, FR-SCOPE-006 |
 | AUTH-09 | POST | `/account/password` | RA | Change the password. | FR-AUTH-001 |
+| AUTH-11 | POST | `/account/recovery-code` | RA | Issue a new one-time recovery code to a signed-in user. | FR-AUTH-001 |
 
 ### Security policy
 
@@ -213,6 +215,13 @@ Route classes: **PUB** public before a session (still protected by Host, Origin 
 | ID | Method | Path | Class | Purpose | PRD |
 | --- | --- | --- | --- | --- | --- |
 | AUD-01 | GET | `/audit-events` | R | List audit events (keyset pagination, filters). | FR-AUDIT-001 |
+
+### Health
+
+| ID | Method | Path | Class | Purpose | PRD |
+| --- | --- | --- | --- | --- | --- |
+| HLT-01 | GET | `/health/live` | PUB | Liveness probe of the local API process. | NFR-REL-001 |
+| HLT-02 | GET | `/health/ready` | PUB | Readiness probe of the local API and database. | NFR-REL-001 |
 
 ## Deferred endpoints (not in OpenAPI)
 

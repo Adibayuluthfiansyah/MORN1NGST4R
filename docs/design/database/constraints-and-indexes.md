@@ -97,7 +97,7 @@ Status: design proposal. These are specifications, not executable SQL. Names fol
 - Primary key: `(id)`
 - Foreign key `reauth_grants_fk_user_id`: `(user_id)` -> `users (id)`, RESTRICT
 - Foreign key `reauth_grants_fk_session_id`: `(session_id)` -> `sessions (id)`, RESTRICT
-- `c1`: CHECK purpose IN (approval_intrusive, policy_widening, scope_widening, lab_registration, exclusion_acknowledgement, raw_evidence_capture, provider_enablement, tool_registration, passive_source_enablement, verification, password_change)
+- `c1`: CHECK purpose IN (approval_intrusive, policy_widening, scope_widening, lab_registration, exclusion_acknowledgement, raw_evidence_capture, provider_enablement, tool_registration, passive_source_enablement, verification, password_change, recovery_code_rotate)
 - `c2`: CHECK expires_at - created_at <= interval '120 seconds' -- single-use grants only, lifetime proposed in DQ-04
 - `c3`: CHECK length(subject_hash) = 32
 - `c4`: CHECK expires_at > created_at
