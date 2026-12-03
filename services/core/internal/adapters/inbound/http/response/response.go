@@ -29,6 +29,9 @@ const (
 	CodeReauthInvalid        = "reauth_invalid"
 	CodeReauthSubjectInvalid = "reauth_subject_invalid"
 	CodeConflictState        = "conflict_state"
+	CodeFindingNotVerified   = "finding_not_verified"
+	CodeReportNotGenerated   = "report_not_generated"
+	CodeIdempotencyConflict  = "idempotency_conflict"
 	CodeAccountExists        = "account_exists"
 	CodeSetupUnavailable     = "setup_unavailable"
 	CodeRecoveryNotRequired  = "recovery_not_required"
@@ -60,6 +63,9 @@ var messages = map[string]string{
 	CodeReauthRequired:       "A fresh password entry bound to this action is required.",
 	CodeReauthInvalid:        "The re-authentication grant is expired, consumed or bound to another action.",
 	CodeReauthSubjectInvalid: "The subject of the re-authentication cannot be used.",
+	CodeFindingNotVerified:   "The finding no longer qualifies for the requested report section.",
+	CodeReportNotGenerated:   "Generate the report before using its Markdown.",
+	CodeIdempotencyConflict:  "This idempotency key was used with a different request.",
 	CodeConflictState:        "The resource is not in a state that allows this transition.",
 	CodeAccountExists:        "An account already exists.",
 	CodeSetupUnavailable:     "Account setup is not available.",

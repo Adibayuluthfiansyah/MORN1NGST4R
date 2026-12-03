@@ -30,7 +30,8 @@ type Deps struct {
 	// directory. Without it no evidence route exists.
 	Evidence inbound.Evidence
 	// Alerts serves INT-02 (POST /api/v1/system-alerts/{alertId}/clear, TD-M5-03).
-	Alerts inbound.Alerts
+	Alerts  inbound.Alerts
+	Reports inbound.ReportService
 	// AllowedHosts is the exact Host allow-list. Empty denies everything.
 	AllowedHosts []string
 	// AllowedOrigins is the exact Origin allow-list of state-changing requests.
@@ -138,6 +139,17 @@ func authRoutes(v1 *gin.RouterGroup, d Deps) {
 		g.POST("/evidence/:evidenceId/integrity-checks", session, writeLimit, origin, sessionCSRF, ev.Check)
 		g.GET("/evidence/:evidenceId/integrity-checks", session, readLimit, ev.Checks)
 		g.GET("/evidence/:evidenceId/content", session, downloadLimit, ev.Content)
+	}
+	if d.Reports != nil {
+		r := handlers.NewReports(d.Reports)
+		downloadLimit := middleware.RateLimitSession(middleware.NewLimiter(30, time.Minute))
+		g.POST("/assessments/:assessmentId/reports", jsonBody, session, writeLimit, origin, sessionCSRF, r.Create)
+		g.GET("/assessments/:assessmentId/reports", session, readLimit, r.List)
+		g.GET("/reports/:reportId", session, readLimit, r.Get)
+		g.PUT("/reports/:reportId/findings", jsonBody, session, writeLimit, origin, sessionCSRF, r.SetFindings)
+		g.POST("/reports/:reportId/generate", jsonBody, session, writeLimit, origin, sessionCSRF, r.Generate)
+		g.POST("/reports/:reportId/finalize", jsonBody, session, writeLimit, origin, sessionCSRF, r.Finalize)
+		g.GET("/reports/:reportId/content", session, downloadLimit, r.Export)
 	}
 	if d.Alerts != nil {
 		al := handlers.NewAlerts(d.Alerts)

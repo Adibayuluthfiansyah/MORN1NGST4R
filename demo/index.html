@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Try the MORN1NGST4R evidence review workflow with a fictional lab finding.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>MORN1NGST4R · Evidence review demo</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./demo.mjs"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./" aria-label="MORN1NGST4R demo home"><span aria-hidden="true">✦</span> MORN1NGST4R</a>
+    <a href="https://github.com/Adibayuluthfiansyah/MORN1NGST4R">Source code</a>
+  </header>
+  <main>
+    <section class="intro" aria-labelledby="title">
+      <p class="label">Interactive demo <span>·</span> Sample data</p>
+      <h1 id="title">Evidence before<br>conclusions.</h1>
+      <p>A tool can surface an observation. Review the attached evidence, make the human decision, then export the report.</p>
+    </section>
+    <div class="workspace">
+      <aside class="steps" aria-label="Review progress">
+        <ol>
+          <li aria-current="step">Check evidence</li>
+          <li>Record a decision</li>
+          <li>Export report</li>
+        </ol>
+        <p>Fictional lab data. The walkthrough runs in this browser.</p>
+      </aside>
+      <section class="case" aria-labelledby="case-title">
+        <div class="case-heading">
+          <div>
+            <p class="ref">LAB-01 <span>·</span> catalog.example.test</p>
+            <h2 id="case-title">Inventory visibility</h2>
+          </div>
+          <p id="state" class="state" role="status">Candidate</p>
+        </div>
+        <p>The lab fixture records a signed-out response that includes a sample inventory entry. The lab policy says those entries require sign-in.</p>
+        <details>
+          <summary>Inspect sample evidence</summary>
+          <pre id="evidence"></pre>
+        </details>
+        <div class="action">
+          <div id="evidence-stage">
+            <button id="check" type="button">Check evidence integrity</button>
+          </div>
+          <form id="review-stage" hidden>
+            <label class="checkline"><input id="reviewed" type="checkbox" required> I reviewed the sample response against the lab policy.</label>
+            <button type="submit">Record demo verification</button>
+          </form>
+          <div id="report-stage" hidden>
+            <a id="download" class="button" download="morningstar-sample-report.md">Download Markdown report</a>
+            <button id="restart" class="text-button" type="button">Restart demo</button>
+            <details>
+              <summary>Preview report</summary>
+              <pre id="report"></pre>
+            </details>
+          </div>
+          <p id="feedback" class="feedback" role="status"></p>
+        </div>
+        <noscript>Enable JavaScript to run this walkthrough.</noscript>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

@@ -19,6 +19,15 @@ import (
 // that is added, widened or dropped without a change here fails.
 var grantMatrix = map[string]map[string][]string{
 	"ms_api": {
+		"reports":                       {"SI", "state", "storage_key", "sha256", "size_bytes", "finalized_by", "finalized_at"},
+		"report_findings":               {"SI"},
+		"findings":                      {"SI"},
+		"finding_transitions":           {"SI"},
+		"finding_evidence":              {"SI"},
+		"validation_records":            {"SI"},
+		"finding_verifications":         {"SI"},
+		"finding_verification_evidence": {"SI"},
+
 		"ai_outputs":                   {"S"},
 		"ai_providers":                 {"SI", "enabled", "updated_at", "version"},
 		"ai_transmissions":             {"S"},
@@ -69,6 +78,11 @@ var grantMatrix = map[string]map[string][]string{
 		"users":                        {"SIU"},
 	},
 	"ms_worker": {
+		"findings":            {"SI"},
+		"finding_transitions": {"SI"},
+		"finding_evidence":    {"SI"},
+		"validation_records":  {"SI"},
+
 		"ai_outputs":                   {"SI"},
 		"ai_providers":                 {"S"},
 		"ai_transmissions":             {"SI"},
@@ -142,8 +156,8 @@ func TestGrantsMatchTheReviewedMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tables) != 52 {
-		t.Fatalf("%d tables, want 52", len(tables))
+	if len(tables) != 60 {
+		t.Fatalf("%d tables, want 60", len(tables))
 	}
 	for _, role := range []string{"ms_api", "ms_worker", "ms_retention"} {
 		for tbl := range grantMatrix[role] {
@@ -319,7 +333,8 @@ func TestNoRoleCanRewriteHistoryOrBypassTheClaimFunction(t *testing.T) {
 		t.Fatal(err)
 	}
 	allowed := map[fn]bool{
-		{"consume_approval_use", "ms_worker"}: true, {"check_approval_launch", "ms_worker"}: true,
+		{"clear_draft_report_findings", "ms_api"}: true,
+		{"consume_approval_use", "ms_worker"}:     true, {"check_approval_launch", "ms_worker"}: true,
 		{"retention_purge_sessions", "ms_retention"}: true, {"retention_purge_login_attempts", "ms_retention"}: true,
 	}
 	for _, f := range fns {
