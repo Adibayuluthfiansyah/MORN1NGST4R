@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -9,10 +10,38 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/domain/actor"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/ports/inbound"
 )
+
+type alertsResponseStub struct{}
+
+func (alertsResponseStub) Clear(context.Context, inbound.Principal, string, string, string) (inbound.SystemAlertView, error) {
+	at := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+	return inbound.SystemAlertView{ID: "00000000-0000-4000-8000-000000000001", Kind: "audit_retry_exhausted",
+		CreatedAt: at, ClearedAt: &at, ClearedBy: "internal-user", Detail: json.RawMessage(`{"internal":"detail"}`)}, nil
+}
+
+func TestClearSystemAlertUsesPublicResponseSchema(t *testing.T) {
+	h := build(Deps{Health: fakeHealthStub{}, Auth: &stubAuth{}, Alerts: alertsResponseStub{},
+		AllowedHosts: []string{goodHost}, AllowedOrigins: []string{goodOrigin}})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/system-alerts/00000000-0000-4000-8000-000000000001/clear", strings.NewReader(`{"reason":"restored"}`))
+	req.Host = goodHost
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", goodOrigin)
+	req.Header.Set("X-CSRF-Token", "csrf-ok")
+	req.AddCookie(&http.Cookie{Name: "ms_session", Value: "good"})
+	code, body, _ := do(h, req)
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &fields); code != http.StatusOK || err != nil {
+		t.Fatalf("clear alert = %d %s; decode error: %v", code, body, err)
+	}
+	if len(fields) != 4 || fields["id"] == nil || fields["kind"] == nil || fields["raisedAt"] == nil || fields["clearedAt"] == nil {
+		t.Fatalf("clear alert violates SystemAlert schema: %s", body)
+	}
+}
 
 var errReached = errors.New("handler reached")
 

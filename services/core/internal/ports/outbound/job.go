@@ -200,6 +200,21 @@ type ScopeInputs interface {
 	Load(ctx context.Context, j JobRecord) (ScopeInput, error)
 }
 
+// VerifiedToolPayload carries the pre-verified tool executable bytes, SHA-256
+// digest, argv, and sanitized environment across the AttemptRunner boundary so
+// the runner validates and receives the exact verified bytes/argv/env rather
+// than re-resolving from disk or accepting unverified strings (S1.4, S11).
+type VerifiedToolPayload struct {
+	ToolKey        string
+	ToolVersion    string
+	ExecutablePath string
+	ExecutableSHA  string
+	Executable     []byte
+	Argv           []string
+	RedactedArgv   []string
+	Env            []string
+}
+
 // LaunchSpec is what the runner needs to preflight and start one attempt. It
 // names the operation by id: the runner loads nothing from a string that an AI
 // produced (security.md section 10).
@@ -217,6 +232,9 @@ type LaunchSpec struct {
 	// process: the authorization is for this operation and this job (P-04).
 	Operation  operation.Operation
 	Authorized scope.AuthorizedOperation
+	// Payload, when present (or required by the runner), binds the exact verified
+	// executable bytes, argv, and sanitized environment to the launch.
+	Payload *VerifiedToolPayload
 }
 
 // BackendIdentity identifies an executor backend instance and generation.
@@ -306,6 +324,14 @@ type AttemptProofStore interface {
 	AttemptAuthority(ctx context.Context, attemptID string) (AttemptAuthorityRecord, bool, error)
 	RecordAttemptProof(ctx context.Context, receipt TerminalCleanupReceipt) error
 	AttemptProof(ctx context.Context, attemptID string) (TerminalCleanupReceipt, bool, error)
+}
+
+// CommittedAttemptProofReader reads attempt authority on a separate
+// non-transactional connection (READ COMMITTED) so launch gates can verify
+// that durable records actually committed even when ctx carries an uncommitted
+// outer transaction.
+type CommittedAttemptProofReader interface {
+	CommittedAttemptAuthority(ctx context.Context, attemptID string) (AttemptAuthorityRecord, bool, error)
 }
 
 // AttemptRecoveryRequest carries the recorded attempt authority for

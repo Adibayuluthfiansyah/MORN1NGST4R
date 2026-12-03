@@ -29,6 +29,8 @@ type Deps struct {
 	// Evidence is nil when the server runs without a database or an evidence
 	// directory. Without it no evidence route exists.
 	Evidence inbound.Evidence
+	// Alerts serves INT-02 (POST /api/v1/system-alerts/{alertId}/clear, TD-M5-03).
+	Alerts inbound.Alerts
 	// AllowedHosts is the exact Host allow-list. Empty denies everything.
 	AllowedHosts []string
 	// AllowedOrigins is the exact Origin allow-list of state-changing requests.
@@ -135,6 +137,10 @@ func authRoutes(v1 *gin.RouterGroup, d Deps) {
 		g.POST("/evidence/:evidenceId/integrity-checks", session, writeLimit, origin, sessionCSRF, ev.Check)
 		g.GET("/evidence/:evidenceId/integrity-checks", session, readLimit, ev.Checks)
 		g.GET("/evidence/:evidenceId/content", session, downloadLimit, ev.Content)
+	}
+	if d.Alerts != nil {
+		al := handlers.NewAlerts(d.Alerts)
+		g.POST("/system-alerts/:alertId/clear", jsonBody, session, writeLimit, origin, sessionCSRF, al.Clear)
 	}
 }
 

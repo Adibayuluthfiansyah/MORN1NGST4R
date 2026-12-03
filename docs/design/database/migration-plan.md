@@ -116,6 +116,8 @@ Status: design proposal. This is a specification. No migration file exists or is
 
 ### 00008 `asset_intelligence`
 
+- This design slice is implemented as forward migration 00024. Existing databases do not apply 00008 out of order (TD-M6-04).
+- Migration 00024 adds the deferred links from `observations.evidence_id` to `evidence_items` and `targets.promoted_from_asset_id` to `assets`. Ingestion commits asset projections and the observation together. Promotion commits the asset update, target link, and required audit event together while holding a lock on the scope version evaluated by E4.
 - Purpose: Assets, services, endpoints, parameters, observations, relationships.
 - Milestone: M20
 - Tables created: `assets`, `services`, `endpoints`, `endpoint_parameters`, `observations`, `asset_relationships`

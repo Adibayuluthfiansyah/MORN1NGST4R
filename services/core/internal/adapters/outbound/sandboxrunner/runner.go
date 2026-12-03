@@ -2,8 +2,12 @@ package sandboxrunner
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
+	"path"
+	"strings"
 	"sync"
 	"time"
 
@@ -111,25 +115,34 @@ type Controller interface {
 	ReconcileAndCleanup(ctx context.Context, id AttemptIdentity, processRef string) (CleanupOutcome, error)
 }
 
+// ToolPayloadReceiver is optionally implemented by a Controller that stages or
+// inspects the verified executable bytes, argv, and sanitized environment
+// immediately before container launch (S1.4, S11).
+type ToolPayloadReceiver interface {
+	ReceiveToolPayload(ctx context.Context, id AttemptIdentity, payload outbound.VerifiedToolPayload) error
+}
+
 // Config configures Runner fail-closed.
 type Config struct {
-	Backend        outbound.BackendIdentity
-	Policy         HardenedPolicy
-	Probe          LayerProbe
-	Controller     Controller
-	Now            func() time.Time
-	CleanupTimeout time.Duration
+	Backend                outbound.BackendIdentity
+	Policy                 HardenedPolicy
+	Probe                  LayerProbe
+	Controller             Controller
+	Now                    func() time.Time
+	CleanupTimeout         time.Duration
+	RequireVerifiedPayload bool
 }
 
 // Runner implements outbound.AttemptRunner, outbound.ProofAttemptRunner, and
 // outbound.BackendIdentityProvider.
 type Runner struct {
-	backend        outbound.BackendIdentity
-	policy         HardenedPolicy
-	probe          LayerProbe
-	controller     Controller
-	now            func() time.Time
-	cleanupTimeout time.Duration
+	backend                outbound.BackendIdentity
+	policy                 HardenedPolicy
+	probe                  LayerProbe
+	controller             Controller
+	now                    func() time.Time
+	cleanupTimeout         time.Duration
+	requireVerifiedPayload bool
 }
 
 var (
@@ -158,13 +171,90 @@ func New(cfg Config) (*Runner, error) {
 		}
 	}
 	return &Runner{
-		backend:        cfg.Backend,
-		policy:         clonePolicy(cfg.Policy),
-		probe:          cfg.Probe,
-		controller:     cfg.Controller,
-		now:            cfg.Now,
-		cleanupTimeout: cleanupTimeout,
+		backend:                cfg.Backend,
+		policy:                 clonePolicy(cfg.Policy),
+		probe:                  cfg.Probe,
+		controller:             cfg.Controller,
+		now:                    cfg.Now,
+		cleanupTimeout:         cleanupTimeout,
+		requireVerifiedPayload: cfg.RequireVerifiedPayload,
 	}, nil
+}
+
+// ValidateToolPayload checks that a tool payload carries an absolute executable
+// path, non-empty executable bytes matching ExecutableSHA in constant time, a
+// sanitized argv whose argv[0] equals ExecutablePath, and a non-empty KEY=VAL
+// environment free of NUL/CR/LF bytes (S1.4, S11).
+func ValidateToolPayload(p *outbound.VerifiedToolPayload) error {
+	_, err := cloneAndValidateToolPayload(p)
+	return err
+}
+
+func cloneAndValidateToolPayload(p *outbound.VerifiedToolPayload) (outbound.VerifiedToolPayload, error) {
+	if p == nil {
+		return outbound.VerifiedToolPayload{}, fmt.Errorf("%w: payload is required", ErrInvalidToolPayload)
+	}
+	if !isNonEmptyToken(p.ToolKey) || !isNonEmptyToken(p.ToolVersion) {
+		return outbound.VerifiedToolPayload{}, fmt.Errorf("%w: tool key and version are required", ErrInvalidToolPayload)
+	}
+	if p.ExecutablePath == "" || !strings.HasPrefix(p.ExecutablePath, "/") || path.Clean(p.ExecutablePath) != p.ExecutablePath || hasControlLineBreak(p.ExecutablePath) {
+		return outbound.VerifiedToolPayload{}, fmt.Errorf("%w: executable path must be clean and absolute", ErrInvalidToolPayload)
+	}
+	if len(p.Executable) == 0 {
+		return outbound.VerifiedToolPayload{}, fmt.Errorf("%w: executable bytes are empty", ErrInvalidToolPayload)
+	}
+	if !isLowerHexSHA256(p.ExecutableSHA) {
+		return outbound.VerifiedToolPayload{}, fmt.Errorf("%w: invalid executable sha256", ErrInvalidToolPayload)
+	}
+	sum := sha256.Sum256(p.Executable)
+	gotHex := hex.EncodeToString(sum[:])
+	if subtle.ConstantTimeCompare([]byte(gotHex), []byte(p.ExecutableSHA)) != 1 {
+		return outbound.VerifiedToolPayload{}, fmt.Errorf("%w: executable bytes do not match sha256", ErrInvalidToolPayload)
+	}
+	if len(p.Argv) == 0 || p.Argv[0] != p.ExecutablePath {
+		return outbound.VerifiedToolPayload{}, fmt.Errorf("%w: argv[0] must match executable path", ErrInvalidToolPayload)
+	}
+	for _, a := range p.Argv {
+		if hasControlLineBreak(a) {
+			return outbound.VerifiedToolPayload{}, fmt.Errorf("%w: argv contains control or newline byte", ErrInvalidToolPayload)
+		}
+	}
+	if len(p.Env) == 0 {
+		return outbound.VerifiedToolPayload{}, fmt.Errorf("%w: environment is empty", ErrInvalidToolPayload)
+	}
+	for _, kv := range p.Env {
+		eq := strings.IndexByte(kv, '=')
+		if eq <= 0 || hasControlLineBreak(kv) {
+			return outbound.VerifiedToolPayload{}, fmt.Errorf("%w: malformed environment entry", ErrInvalidToolPayload)
+		}
+	}
+	return outbound.VerifiedToolPayload{
+		ToolKey:        p.ToolKey,
+		ToolVersion:    p.ToolVersion,
+		ExecutablePath: p.ExecutablePath,
+		ExecutableSHA:  p.ExecutableSHA,
+		Executable:     append([]byte(nil), p.Executable...),
+		Argv:           append([]string(nil), p.Argv...),
+		RedactedArgv:   append([]string(nil), p.RedactedArgv...),
+		Env:            append([]string(nil), p.Env...),
+	}, nil
+}
+
+func isLowerHexSHA256(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasControlLineBreak(s string) bool {
+	return strings.IndexAny(s, "\x00\r\n") >= 0
 }
 
 // BackendIdentity returns the authoritative backend identity and generation.
@@ -188,6 +278,14 @@ func (r *Runner) Preflight(ctx context.Context, s outbound.LaunchSpec) error {
 	}
 	if err := s.Authorized.Verify(s.Operation, approval.JobID(s.JobID), r.now()); err != nil {
 		return fmt.Errorf("sandboxrunner: preflight authorization refused: %w", err)
+	}
+	if r.requireVerifiedPayload || s.Payload != nil {
+		if _, ok := r.controller.(ToolPayloadReceiver); !ok {
+			return fmt.Errorf("%w: controller does not implement ToolPayloadReceiver", ErrInvalidToolPayload)
+		}
+		if err := ValidateToolPayload(s.Payload); err != nil {
+			return err
+		}
 	}
 	if _, err := r.SelfTest(ctx); err != nil {
 		return err
@@ -237,6 +335,20 @@ func (r *Runner) Start(ctx context.Context, s outbound.LaunchSpec) (outbound.Pro
 	}
 	if err := ValidatePolicy(policy); err != nil {
 		return nil, err
+	}
+
+	if r.requireVerifiedPayload || s.Payload != nil {
+		recv, ok := r.controller.(ToolPayloadReceiver)
+		if !ok {
+			return nil, fmt.Errorf("%w: controller does not implement ToolPayloadReceiver", ErrInvalidToolPayload)
+		}
+		validatedPayload, err := cloneAndValidateToolPayload(s.Payload)
+		if err != nil {
+			return nil, err
+		}
+		if err := recv.ReceiveToolPayload(ctx, id, validatedPayload); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidToolPayload, err)
+		}
 	}
 
 	wallDeadline := startAt.Add(policy.Limits.WallDeadline)

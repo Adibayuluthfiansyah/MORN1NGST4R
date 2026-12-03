@@ -462,6 +462,13 @@ func (s Jobs) AttemptAuthority(ctx context.Context, attemptID string) (outbound.
 	}, true, nil
 }
 
+// CommittedAttemptAuthority reads attempt authority on a separate
+// non-transactional connection (READ COMMITTED), ignoring any outer transaction
+// on ctx so callers can prove durability after commit.
+func (s Jobs) CommittedAttemptAuthority(ctx context.Context, attemptID string) (outbound.AttemptAuthorityRecord, bool, error) {
+	return s.AttemptAuthority(withoutTx(ctx), attemptID)
+}
+
 func (s Jobs) RecordAttemptProof(ctx context.Context, receipt outbound.TerminalCleanupReceipt) error {
 	aid, err := uuidOf(receipt.AttemptID)
 	if err != nil {

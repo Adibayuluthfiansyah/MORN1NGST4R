@@ -36,13 +36,15 @@ var (
 
 func (r *LabRepo) InsertLabRegistration(ctx context.Context, reg outbound.LabRegistrationRecord, ranges []outbound.LabRangeRecord) error {
 	q := Querier(ctx, r.pool)
-	if _, err := q.Exec(ctx, `
+	var created time.Time
+	if err := q.QueryRow(ctx, `
 		INSERT INTO morningstar.lab_registrations
 			(id, program_id, assessment_id, target_id, kind, ports_canonical, ports_required,
 			 scope_version_id, attestation_text_version, registered_by, reauth_grant_id, expires_at, status)
 		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $8, $9, $10, $11, $12, 'active')
+		RETURNING created_at
 	`, reg.ID, reg.ProgramID, reg.AssessmentID, reg.TargetID, reg.Kind, reg.PortsCanonical, reg.PortsRequired,
-		reg.ScopeVersionID, reg.AttestationTextVersion, reg.RegisteredBy, reg.ReauthGrantID, reg.ExpiresAt.UTC()); err != nil {
+		reg.ScopeVersionID, reg.AttestationTextVersion, reg.RegisteredBy, reg.ReauthGrantID, reg.ExpiresAt.UTC()).Scan(&created); err != nil {
 		return fmt.Errorf("insert lab_registration: %w", err)
 	}
 	for _, rg := range ranges {
@@ -54,17 +56,26 @@ func (r *LabRepo) InsertLabRegistration(ctx context.Context, reg outbound.LabReg
 			return fmt.Errorf("insert lab_registration_range: %w", err)
 		}
 	}
-	return nil
+	_, err := NewValidationRepo(r.pool).InvalidateValidationsForAssessment(ctx, reg.AssessmentID, "lab_change", created)
+	return err
 }
 
 func (r *LabRepo) RevokeLabRegistration(ctx context.Context, labID, revokedBy, reason string, now time.Time) (string, string, error) {
 	q := Querier(ctx, r.pool)
 	var assessmentID, programID string
 	err := q.QueryRow(ctx, `
-		UPDATE morningstar.lab_registrations
-		SET status = 'revoked', revoked_at = $2, revoked_by = $3, revoke_reason = $4
-		WHERE id = $1 AND status = 'active'
-		RETURNING assessment_id::text, program_id::text
+		WITH revoked AS (
+			UPDATE morningstar.lab_registrations
+			SET status = 'revoked', revoked_at = $2, revoked_by = $3, revoke_reason = $4
+			WHERE id = $1 AND status = 'active'
+			RETURNING assessment_id, program_id
+		), invalidated AS (
+			UPDATE morningstar.target_validations AS v
+			SET status = 'stale', invalidated_at = $2, invalidation_reason = 'lab_change'
+			FROM revoked AS r
+			WHERE v.assessment_id = r.assessment_id AND v.status = 'current'
+		)
+		SELECT assessment_id::text, program_id::text FROM revoked
 	`, labID, now.UTC(), revokedBy, reason).Scan(&assessmentID, &programID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", outbound.ErrLabNotFound
@@ -78,10 +89,19 @@ func (r *LabRepo) RevokeLabRegistration(ctx context.Context, labID, revokedBy, r
 func (r *LabRepo) ExpireDueLabs(ctx context.Context, now time.Time) ([]outbound.ExpiredLabRecord, error) {
 	q := Querier(ctx, r.pool)
 	rows, err := q.Query(ctx, `
-		UPDATE morningstar.lab_registrations
-		SET status = 'expired'
-		WHERE status = 'active' AND expires_at <= $1
-		RETURNING id::text, program_id::text, assessment_id::text
+		WITH expired AS (
+			UPDATE morningstar.lab_registrations
+			SET status = 'expired'
+			WHERE status = 'active' AND expires_at <= $1
+			RETURNING id, program_id, assessment_id
+		), invalidated AS (
+			UPDATE morningstar.target_validations AS v
+			SET status = 'stale', invalidated_at = $1, invalidation_reason = 'lab_change'
+			WHERE v.status = 'current' AND EXISTS (
+				SELECT 1 FROM expired AS e WHERE e.assessment_id = v.assessment_id
+			)
+		)
+		SELECT id::text, program_id::text, assessment_id::text FROM expired
 	`, now.UTC())
 	if err != nil {
 		return nil, fmt.Errorf("expire lab_registrations: %w", err)

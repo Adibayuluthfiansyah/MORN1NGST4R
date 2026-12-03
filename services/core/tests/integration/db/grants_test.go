@@ -22,11 +22,15 @@ var grantMatrix = map[string]map[string][]string{
 		"approval_events":           {"SI"},
 		"approval_uses":             {"S"},
 		"approvals":                 {"SI", "status", "decided_by", "decided_at", "expires_at", "max_uses", "max_attempts", "reauth_grant_id", "revoked_at", "revoked_by", "revoke_reason", "updated_at", "version"},
+		"asset_relationships":       {"SI", "last_seen_at"},
+		"assets":                    {"SI", "scope_decision", "scope_version_id", "last_seen_at"},
 		"assessment_targets":        {"SIU"},
 		"assessment_transitions":    {"SI"},
 		"assessments":               {"SIU"},
 		"audit_events":              {"SI"},
 		"bootstrap_secrets":         {"SIU"},
+		"endpoint_parameters":       {"SI"},
+		"endpoints":                 {"SI", "last_seen_at"},
 		"evidence_integrity_checks": {"SI"},
 		"evidence_items":            {"SI"},
 		"evidence_status":           {"SI", "integrity_state", "last_check_id", "compromised_at", "updated_at"},
@@ -36,6 +40,7 @@ var grantMatrix = map[string]map[string][]string{
 		"lab_registration_ranges":   {"SI"},
 		"lab_registrations":         {"SI", "status", "revoked_at", "revoked_by", "revoke_reason"},
 		"login_attempts":            {"SI"},
+		"observations":              {"SI"},
 		"operations":                {"SI"},
 		"plan_items":                {"SIU"},
 		"policy_decisions":          {"SI"},
@@ -48,6 +53,7 @@ var grantMatrix = map[string]map[string][]string{
 		"refused_exclusions":        {"SIU"},
 		"scope_rules":               {"SI"},
 		"scope_versions":            {"SI", "superseded_at"},
+		"services":                  {"SI", "service_label", "is_http", "last_seen_at"},
 		"sessions":                  {"SIU"},
 		"system_alerts":             {"SI", "cleared_at", "cleared_by"},
 		"target_validation_targets": {"SI"},
@@ -60,12 +66,16 @@ var grantMatrix = map[string]map[string][]string{
 		"approval_events":            {"SI"},
 		"approval_uses":              {"S"},
 		"approvals":                  {"S"},
+		"asset_relationships":        {"SI", "last_seen_at"},
+		"assets":                     {"SI", "scope_decision", "scope_version_id", "last_seen_at"},
 		"assessment_targets":         {"S"},
 		"assessment_transitions":     {"S"},
 		"assessments":                {"S"},
 		"audit_events":               {"SI"},
 		"container_attempt_evidence": {"SI"},
 		"container_attempt_journals": {"SIU"},
+		"endpoint_parameters":        {"SI"},
+		"endpoints":                  {"SI", "last_seen_at"},
 		"evidence_integrity_checks":  {"SI"},
 		"evidence_items":             {"SI"},
 		"evidence_status":            {"SI", "integrity_state", "last_check_id", "compromised_at", "updated_at"},
@@ -76,6 +86,7 @@ var grantMatrix = map[string]map[string][]string{
 		"jobs":                       {"S", "state", "control_state", "control_reason", "approval_use_id", "lease_owner", "lease_expires_at", "heartbeat_at", "claim_epoch", "execution_attempts", "available_at", "failure_class", "finished_at", "updated_at", "version"},
 		"lab_registration_ranges":    {"S"},
 		"lab_registrations":          {"S"},
+		"observations":               {"SI"},
 		"operations":                 {"S"},
 		"plan_items":                 {"S"},
 		"policy_decisions":           {"SI"},
@@ -86,6 +97,7 @@ var grantMatrix = map[string]map[string][]string{
 		"refused_exclusions":         {"S"},
 		"scope_rules":                {"S"},
 		"scope_versions":             {"S"},
+		"services":                   {"SI", "service_label", "is_http", "last_seen_at"},
 		"system_alerts":              {"SI"},
 		"target_validation_targets":  {"S"},
 		"target_validations":         {"S"},
@@ -118,8 +130,8 @@ func TestGrantsMatchTheReviewedMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tables) != 40 {
-		t.Fatalf("%d tables, want 40", len(tables))
+	if len(tables) != 46 {
+		t.Fatalf("%d tables, want 46", len(tables))
 	}
 	for _, role := range []string{"ms_api", "ms_worker", "ms_retention"} {
 		for tbl := range grantMatrix[role] {

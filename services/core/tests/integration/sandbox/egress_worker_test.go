@@ -43,8 +43,11 @@ type egressRecordingExec struct {
 }
 
 func newEgressRecordingExec() *egressRecordingExec {
+	exec := newFakeContainerExec()
+	// These attempts stay running until the worker handles stop or lease expiry.
+	exec.autoExit = false
 	return &egressRecordingExec{
-		fakeContainerExec: newFakeContainerExec(),
+		fakeContainerExec: exec,
 		createEgress:      map[string]*containerexecutor.EgressBinding{},
 		startEgress:       map[string]*containerexecutor.EgressBinding{},
 	}
@@ -260,7 +263,7 @@ func TestWorkerEgressLifecycleAndM17CrossRoleRevokeAndExpiry(t *testing.T) {
 	w, err := appjob.New(appjob.Deps{
 		Store: workerJobs, Uses: persistence.NewApprovalUses(workerPool), Tx: persistence.NewTransactor(workerPool),
 		Evaluator: pgAllowEvaluator{jobs: workerJobs, programID: base.ProgramID, assessID: base.AssessmentID, scopeID: base.ScopeID, valID: base.ValidationID, polHash: polHash, now: nowFn},
-		Runner: runner, Alerts: persistence.NewAlerts(workerPool), Audit: workerAudit,
+		Runner:    runner, Alerts: persistence.NewAlerts(workerPool), Audit: workerAudit,
 		Recovery: stubRecovery{gen: 1}, Timing: timing, WorkerID: "worker-egress-test",
 		NewID: ids.New, Now: nowFn,
 	})
