@@ -18,12 +18,12 @@ Precedence when more than one applies: Deferred, then Security-critical, then La
 
 | Class | Endpoints |
 | --- | --- |
-| MVP required | 46 |
+| MVP required | 47 |
 | Security-critical | 49 |
 | Later milestone | 23 |
 | Deferred | 3 |
 | Internal only | 9 |
-| **Active in OpenAPI** | **118** |
+| **Active in OpenAPI** | **119** |
 
 ## Per endpoint
 
@@ -105,11 +105,14 @@ Precedence when more than one applies: Deferred, then Security-critical, then La
 | AST-04 | GET | `/endpoints/{endpointId}` | Later milestone | M20 |  |
 | AST-05 | GET | `/assets/{assetId}/observations` | Later milestone | M20 |  |
 | AST-06 | POST | `/assets/{assetId}/promote` | Security-critical | M20 |  |
+| AST-07 | POST | `/assessments/{assessmentId}/observations/import` | MVP required | M11 | Offline observations only. |
+| AST-08 | GET | `/assessments/{assessmentId}/inventory-source` | MVP required | M24 | Reads a prepared offline source only; never discovers or probes. |
 | EVD-01 | GET | `/assessments/{assessmentId}/evidence` | MVP required | M6 |  |
 | EVD-02 | GET | `/evidence/{evidenceId}` | MVP required | M6 |  |
 | EVD-03 | POST | `/evidence/{evidenceId}/integrity-checks` | Security-critical | M6 |  |
 | EVD-04 | GET | `/evidence/{evidenceId}/integrity-checks` | MVP required | M6 | Could be embedded in EVD-02. Kept because check history is append-only. |
 | EVD-05 | GET | `/evidence/{evidenceId}/content` | Security-critical | M6 |  |
+| EVD-06 | POST | `/assessments/{assessmentId}/evidence` | MVP required | M6 | Redacted text only. |
 | FND-01 | POST | `/assessments/{assessmentId}/findings` | Later milestone | M22 |  |
 | FND-02 | GET | `/assessments/{assessmentId}/findings` | Later milestone | M22 |  |
 | FND-03 | GET | `/findings/{findingId}` | Later milestone | M22 |  |

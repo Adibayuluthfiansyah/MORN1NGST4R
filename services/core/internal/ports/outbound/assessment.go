@@ -7,13 +7,13 @@ import (
 )
 
 var (
-	ErrAssessmentNotFound      = errors.New("assessment not found")
-	ErrAssessmentTransition    = errors.New("illegal assessment transition")
-	ErrAssessmentConflict      = errors.New("assessment version conflict")
-	ErrPlanItemNotFound        = errors.New("plan item not found")
-	ErrPlanItemNotAccepted     = errors.New("plan item must be accepted before job creation")
-	ErrValidationRequired      = errors.New("current target authorization validation is required")
-	ErrAddressPolicyRequired   = errors.New("address policy is unavailable")
+	ErrAssessmentNotFound        = errors.New("assessment not found")
+	ErrAssessmentTransition      = errors.New("illegal assessment transition")
+	ErrAssessmentConflict        = errors.New("assessment version conflict")
+	ErrPlanItemNotFound          = errors.New("plan item not found")
+	ErrPlanItemNotAccepted       = errors.New("plan item must be accepted before job creation")
+	ErrValidationRequired        = errors.New("current target authorization validation is required")
+	ErrAddressPolicyRequired     = errors.New("address policy is unavailable")
 	ErrJobApprovalRequired       = errors.New("approved approval matching the operation hash is required")
 	ErrJobPolicyDenied           = errors.New("scope and policy evaluation denied job creation")
 	ErrAssessmentProgramArchived = errors.New("program is archived and read-only")
@@ -58,6 +58,7 @@ type AssessmentStatusSummary struct {
 	EvidenceCount       int            `json:"evidenceCount"`
 	ReportCount         int            `json:"reportCount"`
 	Version             int            `json:"version"`
+	CreatedAt           time.Time      `json:"createdAt"`
 }
 
 // CreateJobRecord carries the fields written when converting an accepted plan

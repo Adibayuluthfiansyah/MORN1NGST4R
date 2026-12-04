@@ -169,6 +169,10 @@ func TestM20AppendOnlyObservationsAndE4PromotionWithScopeAndAddressPolicy(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
+	rule2, err := scope.NewRule(scope.KindDomain, false, "app2.example.com", "", scope.DefaultPrefixMin())
+	if err != nil {
+		t.Fatal(err)
+	}
 	privateRule, err := scope.NewRule(scope.KindDomain, false, "priv.example.com", "", scope.DefaultPrefixMin())
 	if err != nil {
 		t.Fatal(err)
@@ -186,7 +190,7 @@ func TestM20AppendOnlyObservationsAndE4PromotionWithScopeAndAddressPolicy(t *tes
 		return appscope.New(appscope.Deps{
 			Inputs: stubScopeInputs{in: outbound.ScopeInput{
 				Operation:  op,
-				Rules:      scope.RuleSet{rule, privateRule},
+				Rules:      scope.RuleSet{rule, rule2, privateRule},
 				Policy:     scope.PolicyState{ScopeVersionID: scopeID, PolicySnapshot: sha256.Sum256([]byte("snap"))},
 				Validation: scope.ValidationState{ID: valID, Current: true},
 			}},
@@ -203,6 +207,7 @@ func TestM20AppendOnlyObservationsAndE4PromotionWithScopeAndAddressPolicy(t *tes
 	})
 	resolver := fakeResolver{m: map[string][]netip.Addr{
 		"app.example.com":  {netip.MustParseAddr("93.184.216.34")},
+		"app2.example.com": {netip.MustParseAddr("93.184.216.34")},
 		"priv.example.com": {netip.MustParseAddr("169.254.169.254")},
 		"out.evil.test":    {netip.MustParseAddr("93.184.216.34")},
 	}}
@@ -290,6 +295,28 @@ func TestM20AppendOnlyObservationsAndE4PromotionWithScopeAndAddressPolicy(t *tes
 	})
 	if err != nil || !allowRes.Promoted || allowRes.Asset.Status != outbound.AssetStatusPromoted {
 		t.Fatalf("Promote(in-scope + public IP) = (%+v, %v), want promoted", allowRes, err)
+	}
+
+	// 5. The workflow promote path omits Host and lets the stored asset define
+	// the target; it must still promote an in-scope, public asset.
+	svc2 := inventory.New(inventory.Deps{
+		Tx: inventoryFixtureTx{}, Store: store, Evaluator: makeEval("app2.example.com"), AddressPolicy: addrPol,
+		Resolver: resolver, Audit: auditSink, NewID: ids.New, Now: func() time.Time { return now },
+	})
+	a3, _, err := svc2.Ingest(context.Background(), inventory.IngestInput{
+		ProgramID: progID, AssessmentID: assessID, Kind: outbound.AssetDomain,
+		CanonicalKey: "app2.example.com", Origin: "tool:inert-v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	omittedHost, err := svc2.Promote(context.Background(), human, inventory.PromoteInput{
+		AssetID: a3.ID, Port: 443,
+		ScopeReq:  inbound.ScopeRequest{Job: outbound.JobRecord{ID: ids.New(), ProgramID: progID, AssessmentID: assessID, Risk: job.Passive, ScopeVersionID: scopeID, ValidationID: valID}},
+		RequestID: ids.New(),
+	})
+	if err != nil || !omittedHost.Promoted || omittedHost.Asset.Status != outbound.AssetStatusPromoted {
+		t.Fatalf("Promote(stored asset target, omitted Host) = (%+v, %v), want promoted", omittedHost, err)
 	}
 }
 
@@ -398,6 +425,7 @@ func TestM20PostgreSQLAdapterForwardMigrationGrantsFKsAppendOnlyAndRestart(t *te
 	})
 	resolver := fakeResolver{m: map[string][]netip.Addr{
 		"app.example.com":  {netip.MustParseAddr("93.184.216.34")},
+		"app2.example.com": {netip.MustParseAddr("93.184.216.34")},
 		"priv.example.com": {netip.MustParseAddr("169.254.169.254")},
 		"out.evil.test":    {netip.MustParseAddr("93.184.216.34")},
 	}}

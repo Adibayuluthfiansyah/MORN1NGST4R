@@ -131,6 +131,7 @@ func (r *AssessmentRepo) GetAssessmentSummary(ctx context.Context, assessmentID 
 		JobsByState:         map[string]int{},
 		FindingsByStatus:    map[string]int{},
 		Version:             a.Version,
+		CreatedAt:           a.CreatedAt,
 	}
 	_ = q.QueryRow(ctx, `SELECT COUNT(*) FROM morningstar.assessment_targets WHERE assessment_id = $1 AND removed_at IS NULL`, assessmentID).Scan(&sum.TargetCount)
 	_ = q.QueryRow(ctx, `SELECT COUNT(*) FROM morningstar.evidence_items WHERE assessment_id = $1`, assessmentID).Scan(&sum.EvidenceCount)

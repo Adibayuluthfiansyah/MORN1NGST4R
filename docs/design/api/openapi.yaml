@@ -5055,7 +5055,208 @@ paths:
       security:
         - sessionCookie: []
           csrfToken: []
+  "/assessments/{assessmentId}/observations/import":
+    post:
+      operationId: "ast07"
+      summary: "Import saved hostname observations."
+      tags:
+        - "asset"
+      "x-endpoint-id": "AST-07"
+      "x-route-class": "W"
+      "x-audit-event": "asset.imported"
+      "x-rate-limit": "RL-WRITE"
+      "x-prd":
+        - "FR-ASSET-001"
+      "x-error-codes":
+        - "conflict_state"
+        - "csrf_invalid"
+        - "database_unavailable"
+        - "forbidden"
+        - "host_denied"
+        - "internal_error"
+        - "invalid_request"
+        - "not_found"
+        - "origin_denied"
+        - "payload_too_large"
+        - "program_archived"
+        - "rate_limited"
+        - "recovery_required"
+        - "session_expired"
+        - "unauthenticated"
+        - "unsupported_media_type"
+        - "validation_failed"
+      "x-scope-class": "MVP required"
+      "x-milestone": "M11"
+      parameters:
+        - "$ref": "#/components/parameters/Param_assessmentId"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/OfflineObservationImport"
+      responses:
+        "201":
+          description: "Created."
+          headers:
+            "X-Request-Id":
+              "$ref": "#/components/headers/XRequestId"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ObservationImportResult"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthenticated"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "413":
+          "$ref": "#/components/responses/PayloadTooLarge"
+        "415":
+          "$ref": "#/components/responses/UnsupportedMediaType"
+        "422":
+          "$ref": "#/components/responses/Unprocessable"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+        "500":
+          "$ref": "#/components/responses/InternalError"
+        "503":
+          "$ref": "#/components/responses/Unavailable"
+      security:
+        - sessionCookie: []
+          csrfToken: []
+  "/assessments/{assessmentId}/inventory-source":
+    get:
+      operationId: "ast08"
+      summary: "Read the prepared offline inventory source for the assessment program."
+      tags:
+        - "asset"
+      "x-endpoint-id": "AST-08"
+      "x-route-class": "R"
+      "x-audit-event": "-"
+      "x-rate-limit": "RL-READ"
+      "x-prd":
+        - "FR-ASSET-001"
+      "x-error-codes":
+        - "database_unavailable"
+        - "forbidden"
+        - "host_denied"
+        - "internal_error"
+        - "not_found"
+        - "origin_denied"
+        - "rate_limited"
+        - "recovery_required"
+        - "session_expired"
+        - "unauthenticated"
+      "x-scope-class": "MVP required"
+      "x-milestone": "M24"
+      description: "Authorization: Valid server-side session; assessment resolved by ID, its program owned by the session user. Reads an operator-prepared offline snapshot only; it never discovers or probes a target."
+      parameters:
+        - "$ref": "#/components/parameters/Param_assessmentId"
+      responses:
+        "200":
+          description: "Success."
+          headers:
+            "X-Request-Id":
+              "$ref": "#/components/headers/XRequestId"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/InventorySource"
+        "401":
+          "$ref": "#/components/responses/Unauthenticated"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+        "500":
+          "$ref": "#/components/responses/InternalError"
+        "503":
+          "$ref": "#/components/responses/Unavailable"
+      security:
+        - sessionCookie: []
   "/assessments/{assessmentId}/evidence":
+    post:
+      operationId: "evd06"
+      summary: "Save a redacted human-entered text artifact."
+      tags:
+        - "evidence"
+      "x-endpoint-id": "EVD-06"
+      "x-route-class": "W"
+      "x-audit-event": "evidence.captured"
+      "x-rate-limit": "RL-WRITE"
+      "x-prd":
+        - "FR-EVIDENCE-001"
+      "x-error-codes":
+        - "conflict_state"
+        - "csrf_invalid"
+        - "database_unavailable"
+        - "forbidden"
+        - "host_denied"
+        - "internal_error"
+        - "invalid_request"
+        - "not_found"
+        - "origin_denied"
+        - "payload_too_large"
+        - "program_archived"
+        - "rate_limited"
+        - "recovery_required"
+        - "session_expired"
+        - "unauthenticated"
+        - "unsupported_media_type"
+        - "validation_failed"
+      "x-scope-class": "MVP required"
+      "x-milestone": "M6"
+      parameters:
+        - "$ref": "#/components/parameters/Param_assessmentId"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/ManualEvidenceCreate"
+      responses:
+        "201":
+          description: "Created."
+          headers:
+            "X-Request-Id":
+              "$ref": "#/components/headers/XRequestId"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Evidence"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthenticated"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "413":
+          "$ref": "#/components/responses/PayloadTooLarge"
+        "415":
+          "$ref": "#/components/responses/UnsupportedMediaType"
+        "422":
+          "$ref": "#/components/responses/Unprocessable"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+        "500":
+          "$ref": "#/components/responses/InternalError"
+        "503":
+          "$ref": "#/components/responses/Unavailable"
+      security:
+        - sessionCookie: []
+          csrfToken: []
     get:
       operationId: "evd01"
       summary: "List evidence metadata."
@@ -8480,6 +8681,58 @@ components:
           schema:
             "$ref": "#/components/schemas/ErrorResponse"
   schemas:
+    ManualEvidenceCreate:
+      type: object
+      additionalProperties: false
+      required: [content]
+      properties:
+        content:
+          type: string
+          minLength: 1
+          maxLength: 16384
+          description: "UTF-8 text, at most 16384 bytes after decoding. Stored with server-side redaction."
+    OfflineObservationImport:
+      type: object
+      additionalProperties: false
+      required: [rootDomain, hosts]
+      properties:
+        rootDomain:
+          type: string
+          minLength: 1
+          maxLength: 253
+        hosts:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: string
+            minLength: 1
+            maxLength: 253
+    ObservationImportResult:
+      type: object
+      additionalProperties: false
+      required: [observations]
+      properties:
+        observations:
+          type: integer
+          minimum: 1
+          maximum: 1000
+    InventorySource:
+      type: object
+      additionalProperties: false
+      required: [available]
+      properties:
+        available:
+          type: boolean
+        programId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+          enum: ["not_prepared"]
+        content:
+          type: string
+          maxLength: 262144
     SessionState:
       type: "object"
       additionalProperties: false

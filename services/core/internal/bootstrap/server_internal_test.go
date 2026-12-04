@@ -10,8 +10,8 @@ import (
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/config"
 )
 
-func TestAPIListenerAloneIsNotACompleteOwnEndpointInventory(t *testing.T) {
-	provider := serverOwnEndpoints{listen: netip.MustParseAddrPort("127.0.0.1:8080")}
+func TestAPIAndWebAreNotACompleteOwnEndpointInventory(t *testing.T) {
+	provider := serverOwnEndpoints{listen: netip.MustParseAddrPort("127.0.0.1:8080"), webOrigins: []string{"http://127.0.0.1:3000"}}
 	snapshot, err := provider.Snapshot(t.Context())
 	if err != nil || snapshot.Complete {
 		t.Fatalf("API-only inventory = %+v, %v; want incomplete inventory", snapshot, err)

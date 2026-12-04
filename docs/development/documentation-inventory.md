@@ -65,6 +65,7 @@ A path ending in `/` covers everything under it. "Action" says what this round d
 | `scripts/validate-design.py` | A | Public | Design checks, OpenAPI results reported separately | Updated |
 | `scripts/gen-iana-egress.go` | A | Public | Offline stdlib-only generator for M9 IANA special-purpose deny tables (D-39) | New (M9 Phase A) |
 | `scripts/spikes/` | B | Public | Throwaway feasibility code and the `last-run` logs that the feasibility records cite. Synthetic addresses only. | Scanned, none |
+| `scripts/dev/` | A | Public | Local demo tooling (`make demo`): PostgreSQL 18, the Go API and the production web UI on loopback | New (local dev tooling) |
 
 ## Safety scan of the public tree
 

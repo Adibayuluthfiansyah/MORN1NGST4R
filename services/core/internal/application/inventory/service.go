@@ -149,7 +149,14 @@ func (s *Service) Promote(ctx context.Context, p inbound.Principal, in PromoteIn
 		return PromoteResult{}, err
 	}
 	host, port, err := promotionTarget(asset, in.Port)
-	if err != nil || host != in.Host || port != in.Port ||
+	if err != nil {
+		return PromoteResult{}, err
+	}
+	// The stored asset is the only source of the target. A caller may pass the
+	// host/port it believes it is promoting; a mismatch is refused. An empty
+	// host means "use the stored asset host" (the workflow path, which only
+	// knows the asset id). The program/assessment binding is always enforced.
+	if (in.Host != "" && host != in.Host) || (in.Port != 0 && port != in.Port) ||
 		in.ScopeReq.Job.ProgramID != asset.ProgramID || in.ScopeReq.Job.AssessmentID != asset.AssessmentID {
 		return PromoteResult{}, errors.New("inventory: requested target or scope does not match stored asset")
 	}

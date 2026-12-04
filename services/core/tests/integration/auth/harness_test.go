@@ -20,6 +20,7 @@ import (
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/adapters/outbound/passwordhash"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/bootstrap"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/config"
+	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/ports/outbound"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/tests/integration/pgtest"
 )
 
@@ -74,6 +75,11 @@ type options struct {
 	origins  []string
 	hosts    []string
 	params   *passwordhash.Params
+	resolver outbound.DNSResolver
+	// ownEndpoints builds an explicit complete endpoint fixture for tests that
+	// need the address policy to reach its allow path. Production never sets it,
+	// so the default snapshot stays incomplete and fail-closed (D-54).
+	ownEndpoints func(listen netip.AddrPort) outbound.OwnEndpointProvider
 }
 
 func memoryRuntime(t *testing.T) string {
@@ -122,7 +128,14 @@ func start(t *testing.T, c *pgtest.Cluster, o options) *app {
 		params = *o.params
 	}
 	logs := &safeBuffer{}
-	srv, err := bootstrap.NewServer(cfg, logs, bootstrap.WithPasswordParams(params))
+	serverOpts := []bootstrap.ServerOption{bootstrap.WithPasswordParams(params)}
+	if o.resolver != nil {
+		serverOpts = append(serverOpts, bootstrap.WithDNSResolver(o.resolver))
+	}
+	if o.ownEndpoints != nil {
+		serverOpts = append(serverOpts, bootstrap.WithOwnEndpoints(o.ownEndpoints(cfg.HTTP.Listen)))
+	}
+	srv, err := bootstrap.NewServer(cfg, logs, serverOpts...)
 	if err != nil {
 		t.Fatal(err)
 	}
