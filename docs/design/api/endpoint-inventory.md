@@ -1,6 +1,6 @@
 # Endpoint inventory
 
-Status: design proposal. No route exists. Every endpoint has a stable ID (`AREA-nn`). The OpenAPI file `openapi.yaml` contains exactly the 118 endpoints of the first table and no others. Paths below are relative to the base path `/api/v1`.
+Status: design proposal. No route exists. Every endpoint has a stable ID (`AREA-nn`). The OpenAPI file `openapi.yaml` contains exactly the 124 endpoints of the first table and no others. Paths below are relative to the base path `/api/v1`.
 
 Route classes: **PUB** public before a session (still protected by Host, Origin and rate limits), **R** authenticated read or side-effect-free evaluation, **W** authenticated state change, **RA** state change that consumes a re-authentication grant (some only conditionally, see the specification). Every non-GET method needs the CSRF token and a valid Origin.
 
@@ -15,15 +15,15 @@ Route classes: **PUB** public before a session (still protected by Host, Origin 
 | Assessments and plans | 17 | 0 | 5 | 11 | 1 |
 | Approvals | 7 | 0 | 3 | 3 | 1 |
 | Jobs | 6 | 0 | 4 | 2 | 0 |
-| Assets and endpoints | 6 | 0 | 5 | 1 | 0 |
-| Evidence | 5 | 0 | 4 | 1 | 0 |
+| Assets and endpoints | 8 | 0 | 6 | 2 | 0 |
+| Evidence | 6 | 0 | 4 | 2 | 0 |
 | Findings | 12 | 0 | 5 | 6 | 1 |
 | Reports | 7 | 0 | 3 | 4 | 0 |
 | AI providers and tasks | 10 | 0 | 4 | 4 | 2 |
 | Tools, passive sources and integration status | 9 | 0 | 3 | 3 | 3 |
 | Audit | 1 | 0 | 1 | 0 | 0 |
 | Health | 2 | 2 | 0 | 0 | 0 |
-| **Total** | **121** | 7 | 53 | 47 | 14 |
+| **Total** | **124** | 7 | 54 | 49 | 14 |
 
 ## Endpoints in OpenAPI
 
@@ -141,6 +141,8 @@ Route classes: **PUB** public before a session (still protected by Host, Origin 
 | AST-04 | GET | `/endpoints/{endpointId}` | R | Get an endpoint. | FR-ASSET-002 |
 | AST-05 | GET | `/assets/{assetId}/observations` | R | Discovery provenance of an asset. | FR-ASSET-001 |
 | AST-06 | POST | `/assets/{assetId}/promote` | W | Promote an in-scope asset to a registered target (E4). | FR-ASSET-001, FR-SCOPE-002 |
+| AST-07 | POST | `/assessments/{assessmentId}/observations/import` | W | Import saved hostname observations. | FR-ASSET-001 |
+| AST-08 | GET | `/assessments/{assessmentId}/inventory-source` | R | Read the prepared offline inventory source for the assessment program. | FR-ASSET-001 |
 
 ### Evidence
 
@@ -151,6 +153,7 @@ Route classes: **PUB** public before a session (still protected by Host, Origin 
 | EVD-03 | POST | `/evidence/{evidenceId}/integrity-checks` | W | Re-hash the stored content and record the result. | FR-EVIDENCE-002 |
 | EVD-04 | GET | `/evidence/{evidenceId}/integrity-checks` | R | Integrity check history. | FR-EVIDENCE-002 |
 | EVD-05 | GET | `/evidence/{evidenceId}/content` | R | Download the stored bytes as an attachment. | FR-EVIDENCE-003 |
+| EVD-06 | POST | `/assessments/{assessmentId}/evidence` | W | Save a redacted human-entered text artifact. | FR-EVIDENCE-001 |
 
 ### Findings
 

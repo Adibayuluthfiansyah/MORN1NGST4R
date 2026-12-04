@@ -7,7 +7,7 @@ CORE := services/core
 WEB  := apps/web
 
 .DEFAULT_GOAL := help
-.PHONY: help test test-go test-db test-web deps-web build-go build-web run-server run-web validate db-init db-start db-bootstrap db-migrate db-stop db-status db-up sqlc
+.PHONY: help test test-go test-db test-web deps-web build-go build-web run-server run-web demo validate db-init db-start db-bootstrap db-migrate db-stop db-status db-up sqlc
 
 # Per-user PostgreSQL 18 cluster (D-67). MORNINGSTAR_PG_BASE moves it.
 PGCLUSTER := scripts/db/pg-cluster.sh
@@ -46,6 +46,9 @@ run-worker: ## Start the worker (jobs and maintenance). It waits until the serve
 
 run-web: ## Start the web UI dev server on 127.0.0.1:3000
 	cd $(WEB) && npm run dev
+
+demo: ## Start PostgreSQL, the API and the production web UI, then print the workflow URL
+	./scripts/dev/demo.sh
 
 db-init: ## Create the per-user PostgreSQL cluster (unix socket, peer authentication, no password)
 	$(PGCLUSTER) init

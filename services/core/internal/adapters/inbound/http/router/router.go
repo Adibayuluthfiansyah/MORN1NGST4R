@@ -30,8 +30,9 @@ type Deps struct {
 	// directory. Without it no evidence route exists.
 	Evidence inbound.Evidence
 	// Alerts serves INT-02 (POST /api/v1/system-alerts/{alertId}/clear, TD-M5-03).
-	Alerts  inbound.Alerts
-	Reports inbound.ReportService
+	Alerts   inbound.Alerts
+	Reports  inbound.ReportService
+	Workflow inbound.Workflow
 	// AllowedHosts is the exact Host allow-list. Empty denies everything.
 	AllowedHosts []string
 	// AllowedOrigins is the exact Origin allow-list of state-changing requests.
@@ -154,6 +155,41 @@ func authRoutes(v1 *gin.RouterGroup, d Deps) {
 	if d.Alerts != nil {
 		al := handlers.NewAlerts(d.Alerts)
 		g.POST("/system-alerts/:alertId/clear", jsonBody, session, writeLimit, origin, sessionCSRF, al.Clear)
+	}
+	if d.Workflow != nil {
+		wf := handlers.NewWorkflow(d.Workflow)
+		g.POST("/assessments/:assessmentId/evidence", session, writeLimit, origin, sessionCSRF, middleware.JSONBody(128<<10), wf.CaptureEvidence)
+		g.POST("/assessments/:assessmentId/observations/import", session, writeLimit, origin, sessionCSRF, middleware.JSONBody(256<<10), wf.ImportObservations)
+		g.GET("/assessments/:assessmentId/inventory-source", session, readLimit, wf.ReadInventorySource)
+		g.GET("/programs", session, readLimit, wf.ListPrograms)
+		g.POST("/programs", jsonBody, session, writeLimit, origin, sessionCSRF, wf.CreateProgram)
+		g.GET("/programs/:programId/targets", session, readLimit, wf.ListTargets)
+		g.POST("/programs/:programId/targets", jsonBody, session, writeLimit, origin, sessionCSRF, wf.CreateTarget)
+		g.GET("/programs/:programId/scope-versions", session, readLimit, wf.ListScopeVersions)
+		g.POST("/programs/:programId/scope-versions", jsonBody, session, writeLimit, origin, sessionCSRF, wf.PublishScopeVersion)
+		g.GET("/programs/:programId/assessments", session, readLimit, wf.ListAssessments)
+		g.POST("/programs/:programId/assessments", jsonBody, session, writeLimit, origin, sessionCSRF, wf.CreateAssessment)
+		g.GET("/assessments/:assessmentId/status", session, readLimit, wf.GetAssessmentStatus)
+		g.POST("/assessments/:assessmentId/target-validations", jsonBody, session, writeLimit, origin, sessionCSRF, wf.RecordTargetValidation)
+		g.POST("/assessments/:assessmentId/ready", jsonBody, session, writeLimit, origin, sessionCSRF, wf.TransitionAssessment("ready"))
+		g.POST("/assessments/:assessmentId/start", jsonBody, session, writeLimit, origin, sessionCSRF, wf.TransitionAssessment("start"))
+		g.POST("/assessments/:assessmentId/pause", jsonBody, session, writeLimit, origin, sessionCSRF, wf.TransitionAssessment("pause"))
+		g.POST("/assessments/:assessmentId/resume", jsonBody, session, writeLimit, origin, sessionCSRF, wf.TransitionAssessment("resume"))
+		g.POST("/assessments/:assessmentId/complete", jsonBody, session, writeLimit, origin, sessionCSRF, wf.TransitionAssessment("complete"))
+		g.POST("/assessments/:assessmentId/cancel", jsonBody, session, writeLimit, origin, sessionCSRF, wf.TransitionAssessment("cancel"))
+		g.GET("/programs/:programId/assets", session, readLimit, wf.ListAssets)
+		g.POST("/assets/:assetId/promote", jsonBody, session, writeLimit, origin, sessionCSRF, wf.PromoteAsset)
+		g.GET("/assessments/:assessmentId/findings", session, readLimit, wf.ListFindings)
+		g.POST("/assessments/:assessmentId/findings", jsonBody, session, writeLimit, origin, sessionCSRF, wf.CreateFinding)
+		g.POST("/findings/:findingId/submit-for-review", jsonBody, session, writeLimit, origin, sessionCSRF, wf.SubmitFindingForReview)
+		g.POST("/findings/:findingId/review-outcome", jsonBody, session, writeLimit, origin, sessionCSRF, wf.ReviewFindingOutcome)
+		g.GET("/findings/:findingId/validations", session, readLimit, wf.ListFindingValidations)
+		g.POST("/findings/:findingId/validations", jsonBody, session, writeLimit, origin, sessionCSRF, wf.RecordFindingValidation)
+		g.POST("/findings/:findingId/verify", jsonBody, session, writeLimit, origin, sessionCSRF, wf.VerifyFinding)
+		g.POST("/findings/:findingId/reopen", jsonBody, session, writeLimit, origin, sessionCSRF, wf.ReopenFinding)
+		g.GET("/ai-providers", session, readLimit, wf.ListAIProviders)
+		g.POST("/assessments/:assessmentId/ai-tasks", jsonBody, session, writeLimit, origin, sessionCSRF, wf.RequestAIAnalysis)
+		g.GET("/assessments/:assessmentId/ai-outputs", session, readLimit, wf.ListAIOutputs)
 	}
 }
 

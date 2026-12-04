@@ -491,6 +491,19 @@ func TestHumanVerificationRequiresValidationAndIntactEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	t.Run("a legacy recommendation with linked evidence cannot verify", func(t *testing.T) {
+		legacy := val
+		legacy.IsRecommendation = true
+		store.validations[val.ID] = legacy
+		t.Cleanup(func() { store.validations[val.ID] = val })
+		if _, err := svc.Verify(ctx, appfinding.VerifyInput{
+			Principal: principal, FindingID: f.ID, ActorKind: finding.ActorUser, ActorUserID: testUserID,
+			ValidationID: val.ID, EvidenceIDs: []string{testEvidenceID1}, Notes: "review fixture", RequestID: testRequestID,
+		}); !errors.Is(err, finding.ErrValidationRequired) {
+			t.Fatalf("recommendation accepted as verification basis: %v", err)
+		}
+	})
+
 	// 2. Missing evidence file refused
 	ver.errs[testEvidenceID1] = outbound.ErrEvidenceNotFound
 	if _, err := svc.Verify(ctx, appfinding.VerifyInput{
@@ -595,5 +608,73 @@ func TestHumanVerificationRequiresValidationAndIntactEvidence(t *testing.T) {
 	}
 	if store.verifications[verified.VerificationID].SupersededByTransitionID == "" {
 		t.Fatal("expected verification to record superseded_by_transition_id on reopen")
+	}
+}
+
+// A recommendation must never consume the evidence link, so the same evidence
+// stays available for a separate authoritative human review (D-75). A crafted
+// kind=automated_recommendation + evidenceIds request must not, by itself,
+// leave the finding verifiable.
+func TestRecommendationDoesNotConsumeEvidenceLink(t *testing.T) {
+	svc, store, _, _ := newTestService()
+	ctx := context.Background()
+
+	f, _, err := svc.IngestObservation(ctx, appfinding.IngestInput{
+		ProgramID: testProgramID, AssessmentID: testAssessmentID, AssetID: testAssetID,
+		CanonicalTarget: "https://lab.example.test/profile", VulnerabilityClass: "xss",
+		Title: "Reflected XSS", Origin: finding.OriginHuman, ActorKind: finding.ActorUser, ActorUserID: testUserID, Principal: testHuman(t),
+		RequestID: testRequestID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range []finding.Status{finding.StatusNeedsReview, finding.StatusAwaitingHumanVerification} {
+		if _, err := svc.Transition(ctx, appfinding.TransitionInput{
+			FindingID: f.ID, To: to, ActorKind: finding.ActorUser, ActorUserID: testUserID, Principal: testHuman(t), Reason: "triage", RequestID: testRequestID,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rec, err := svc.RecordValidation(ctx, appfinding.RecordValidationInput{
+		FindingID: f.ID, Kind: finding.ValidationAutomatedRecommendation, Result: finding.ResultInconclusive,
+		Origin: finding.OriginAI, ActorKind: finding.ActorAI, ActorRef: "ai:triage",
+		Notes: "automated candidate", EvidenceIDs: []string{testEvidenceID1}, RequestID: testRequestID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rec.IsRecommendation {
+		t.Fatal("automated recommendation record not marked IsRecommendation")
+	}
+	links, _ := store.ListEvidenceLinks(ctx, f.ID)
+	if len(links) != 0 {
+		t.Fatalf("recommendation consumed %d evidence link(s), want 0", len(links))
+	}
+	if _, err := svc.Verify(ctx, appfinding.VerifyInput{
+		Principal: testHuman(t), FindingID: f.ID, ActorKind: finding.ActorUser, ActorUserID: testUserID,
+		ValidationID: rec.ID, EvidenceIDs: []string{testEvidenceID1}, Notes: "review", RequestID: testRequestID,
+	}); !errors.Is(err, finding.ErrValidationRequired) {
+		t.Fatalf("recommendation accepted as verification basis: %v", err)
+	}
+
+	// The same evidence is still free for a human review that reaches Verified.
+	human, err := svc.RecordValidation(ctx, appfinding.RecordValidationInput{
+		FindingID: f.ID, Kind: finding.ValidationManualReview, Result: finding.ResultReproduced,
+		Origin: finding.OriginHuman, ActorKind: finding.ActorUser, ActorUserID: testUserID, Principal: testHuman(t),
+		Notes: "human review", EvidenceIDs: []string{testEvidenceID1}, RequestID: testRequestID,
+	})
+	if err != nil {
+		t.Fatalf("human review after recommendation was blocked: %v", err)
+	}
+	if human.IsRecommendation {
+		t.Fatal("human manual review marked as recommendation")
+	}
+	verified, err := svc.Verify(ctx, appfinding.VerifyInput{
+		Principal: testHuman(t), FindingID: f.ID, ActorKind: finding.ActorUser, ActorUserID: testUserID,
+		ValidationID: human.ID, EvidenceIDs: []string{testEvidenceID1}, Notes: "verified", RequestID: testRequestID,
+	})
+	if err != nil || verified.Status != finding.StatusVerified {
+		t.Fatalf("human review after recommendation did not reach verified: (%s, %v)", verified.Status, err)
 	}
 }

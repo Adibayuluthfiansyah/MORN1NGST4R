@@ -1672,6 +1672,51 @@ Success status codes: 200 for reads and actions, 201 for creation, 204 for logou
 
 ## Evidence
 
+#### AST-07 POST `/api/v1/assessments/{assessmentId}/observations/import`
+
+| Property | Value |
+| --- | --- |
+| Purpose | Import saved hostname observations. |
+| Authentication | Session cookie `ms_session` |
+| Authorization | Human owner of the assessment program. Requires a registered root hostname in the assessment. Imports observations only. |
+| Re-authentication | No |
+| CSRF | Yes |
+| Request headers | `Host`, `Origin`, `X-CSRF-Token`, `Content-Type: application/json` |
+| Path parameters | `assessmentId` |
+| Query parameters | none |
+| Request schema | `OfflineObservationImport` |
+| Response schema | `ObservationImportResult` |
+| Success status | 201 |
+| Error responses | 400 `invalid_request`, 401 `unauthenticated`, 403 `forbidden`, 404 `not_found`, 413 `payload_too_large`, 415 `unsupported_media_type`, 422 `validation_failed`, 429 `rate_limited` |
+| Idempotency | Each successful submission appends records. |
+| Audit event | `asset.imported` (required with the database write) |
+| Rate limit | RL-WRITE (60 per minute per session) |
+| Security considerations | The server derives the actor and program from the session and assessment. |
+| PRD requirements | FR-ASSET-001 |
+
+
+#### AST-08 GET `/api/v1/assessments/{assessmentId}/inventory-source`
+
+| Property | Value |
+| --- | --- |
+| Purpose | Read the prepared, program-scoped offline inventory source for an assessment. |
+| Authentication | Session cookie `ms_session` |
+| Authorization | Human owner of the assessment program. The source is read from an operator-configured directory; the response never names a filesystem path. |
+| Re-authentication | No |
+| CSRF | No (safe method) |
+| Request headers | `Host` (allow-listed), `Accept: application/json`, `Cookie: ms_session` |
+| Path parameters | `assessmentId` |
+| Query parameters | none |
+| Request schema | none |
+| Response schema | `InventorySource` |
+| Success status | 200 |
+| Error responses | 401 `session_expired`, 401 `unauthenticated`, 403 `forbidden`, 403 `host_denied`, 404 `not_found`, 429 `rate_limited`, 500 `internal_error`, 503 `database_unavailable`, 503 `recovery_required` |
+| Idempotency | Naturally idempotent (a read). |
+| Audit event | none (read only) |
+| Rate limit | RL-READ (300 per minute per session) |
+| Security considerations | Read only. The assessment is resolved by ID and its program ownership checked before the source is read. A missing source is a normal `available: false` answer, not an error. The snapshot is operator-provided offline data; the endpoint never discovers hosts, contacts a target, or probes anything. |
+| PRD requirements | FR-ASSET-001 |
+
 #### EVD-01 GET `/api/v1/assessments/{assessmentId}/evidence`
 
 | Property | Value |
@@ -1783,6 +1828,29 @@ Success status codes: 200 for reads and actions, 201 for creation, 204 for logou
 | PRD requirements | FR-EVIDENCE-003 |
 
 ## Findings
+
+#### EVD-06 POST `/api/v1/assessments/{assessmentId}/evidence`
+
+| Property | Value |
+| --- | --- |
+| Purpose | Save a redacted human-entered text artifact. |
+| Authentication | Session cookie `ms_session` |
+| Authorization | Human owner of the assessment program. Evidence is redacted and attributed to the authenticated researcher. |
+| Re-authentication | No |
+| CSRF | Yes |
+| Request headers | `Host`, `Origin`, `X-CSRF-Token`, `Content-Type: application/json` |
+| Path parameters | `assessmentId` |
+| Query parameters | none |
+| Request schema | `ManualEvidenceCreate` |
+| Response schema | `Evidence` |
+| Success status | 201 |
+| Error responses | 400 `invalid_request`, 401 `unauthenticated`, 403 `forbidden`, 404 `not_found`, 413 `payload_too_large`, 415 `unsupported_media_type`, 422 `validation_failed`, 429 `rate_limited` |
+| Idempotency | Each successful submission appends records. |
+| Audit event | `evidence.captured` (required with the database write) |
+| Rate limit | RL-WRITE (60 per minute per session) |
+| Security considerations | The server derives the actor and program from the session and assessment. |
+| PRD requirements | FR-EVIDENCE-001 |
+
 
 #### FND-01 POST `/api/v1/assessments/{assessmentId}/findings`
 

@@ -33,7 +33,7 @@ func (r *ProgramRepo) InsertProgram(ctx context.Context, p outbound.ProgramRecor
 		INSERT INTO morningstar.programs (id, owner_user_id, name, description, status)
 		VALUES ($1, $2, $3, NULLIF($4, ''), 'active')
 	`, p.ID, p.OwnerUserID, p.Name, p.Description); err != nil {
-		return fmt.Errorf("insert program: %w", err)
+		return wrap("insert program", err)
 	}
 	if _, err := q.Exec(ctx, `
 		INSERT INTO morningstar.program_rules_versions

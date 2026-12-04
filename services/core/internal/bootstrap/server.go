@@ -13,6 +13,9 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,16 +23,24 @@ import (
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/adapters/outbound/addresspolicy"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/adapters/outbound/bootstrapfile"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/adapters/outbound/evidencefile"
+	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/adapters/outbound/inventorysource"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/adapters/outbound/passwordhash"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/adapters/outbound/persistence"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/adapters/outbound/recoverymarker"
+	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/adapters/outbound/unavailable"
 	alertsapp "github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/alerts"
+	assessmentapp "github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/assessment"
 	authapp "github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/auth"
 	evidenceapp "github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/evidence"
+	findingapp "github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/finding"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/health"
+	inventoryapp "github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/inventory"
 	labapp "github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/lab"
+	programapp "github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/program"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/recovery"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/reporting"
+	appscope "github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/scope"
+	validationapp "github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/application/validation"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/config"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/domain/audit"
 	"github.com/Adibayuluthfiansyah/MORN1NGST4R/services/core/internal/infrastructure/ids"
@@ -89,8 +100,29 @@ type Server struct {
 type ServerOption func(*serverOptions)
 
 type serverOptions struct {
-	database   bool
-	hashParams passwordhash.Params
+	database     bool
+	hashParams   passwordhash.Params
+	resolver     outbound.DNSResolver
+	ownEndpoints outbound.OwnEndpointProvider
+}
+
+// WithOwnEndpoints overrides the application-owned endpoint set. Only explicit
+// inert test fixtures use it: the default snapshot knows only the API listener
+// and the web origins, so it stays incomplete and fail-closed (D-54).
+func WithOwnEndpoints(p outbound.OwnEndpointProvider) ServerOption {
+	return func(o *serverOptions) { o.ownEndpoints = p }
+}
+
+// WithDNSResolver overrides the DNS resolver used by target validation and
+// assessment readiness (for offline/inert tests without live DNS).
+func WithDNSResolver(r outbound.DNSResolver) ServerOption {
+	return func(o *serverOptions) { o.resolver = r }
+}
+
+type stdDNSResolver struct{}
+
+func (stdDNSResolver) LookupNetIP(ctx context.Context, host string) ([]netip.Addr, error) {
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 }
 
 // WithPasswordParams replaces the Argon2id parameters. Only tests use it, to
@@ -127,6 +159,7 @@ func NewServer(cfg config.Config, logOut io.Writer, opts ...ServerOption) (*Serv
 		files       *evidencefile.Store
 		reportFiles *evidencefile.Store
 		reports     *reporting.Service
+		wf          *workflowService
 	)
 	if o.database {
 		var err error
@@ -172,8 +205,12 @@ func NewServer(cfg config.Config, logOut io.Writer, opts ...ServerOption) (*Serv
 		}
 		reports = &reporting.Service{Store: db.Reports(), Files: reportFiles, Tx: db.Transactor(), Audit: sink, NewID: ids.New}
 		labRepo := db.Labs()
+		ownEndpoints := o.ownEndpoints
+		if ownEndpoints == nil {
+			ownEndpoints = serverOwnEndpoints{listen: cfg.HTTP.Listen, webOrigins: cfg.HTTP.AllowedOrigins}
+		}
 		addrPolicy := addresspolicy.New(addresspolicy.Config{
-			OwnEndpoints:  serverOwnEndpoints{listen: cfg.HTTP.Listen},
+			OwnEndpoints:  ownEndpoints,
 			LabAuthorizer: labRepo,
 		})
 		labs = labapp.New(labapp.Deps{
@@ -182,6 +219,37 @@ func NewServer(cfg config.Config, logOut io.Writer, opts ...ServerOption) (*Serv
 		})
 		alerts = alertsapp.New(alertsapp.Deps{
 			Store: db.SystemAlertStore(), Tx: db.Transactor(), Audit: sink, NewID: ids.New,
+		})
+		resolver := o.resolver
+		if resolver == nil {
+			resolver = stdDNSResolver{}
+		}
+		progSvc := programapp.New(programapp.Deps{
+			Store: db.Programs(), Tx: db.Transactor(), Reauth: auth, Audit: sink, NewID: ids.New, Now: time.Now,
+		})
+		valSvc := validationapp.New(validationapp.Deps{
+			PolicyState: progSvc, Store: db.Validations(), Tx: db.Transactor(), Audit: sink,
+			AddressPolicy: addrPolicy, Resolver: resolver, NewID: ids.New, Now: time.Now,
+		})
+		assSvc := assessmentapp.New(assessmentapp.Deps{
+			Store: db.Assessments(), Validations: db.Validations(), Approvals: db.Approvals(),
+			Readiness: progSvc, AddressPolicy: addrPolicy, Resolver: resolver,
+			Audit: sink, Tx: db.Transactor(), NewID: ids.New, Now: time.Now,
+		})
+		scopeEval := appscope.New(appscope.Deps{
+			Inputs: unavailable.ScopeInputs{}, Decisions: db.Jobs(), Audit: sink, NewID: ids.New, Now: time.Now, Logger: logger,
+		})
+		invSvc := inventoryapp.New(inventoryapp.Deps{
+			Store: db.Inventory(), ImportScope: db.Inventory(), Evaluator: scopeEval,
+			AddressPolicy: addrPolicy, Resolver: resolver, Tx: db.Transactor(), Audit: sink, NewID: ids.New, Now: time.Now,
+		})
+		findSvc := findingapp.New(findingapp.Deps{
+			Store: db.Findings(), EvidenceVerifier: evid, Audit: sink, Tx: db.Transactor(), NewID: ids.New, Now: time.Now, Policy: db.Programs(), Reauth: auth,
+		})
+		wf = newWorkflowService(workflowDeps{
+			Reads: db.WorkflowReads(), Programs: progSvc, Validation: valSvc, Assessment: assSvc,
+			Inventory: invSvc, Findings: findSvc, Evidence: evid, Audit: sink, NewID: ids.New, Now: time.Now,
+			InventorySource: inventorysource.NewFS(cfg.InventorySourceDir),
 		})
 	}
 	healthSvc := health.New(probes, readinessTimeout, logger)
@@ -203,6 +271,9 @@ func NewServer(cfg config.Config, logOut io.Writer, opts ...ServerOption) (*Serv
 	}
 	if alerts != nil {
 		routerDeps.Alerts = alerts
+	}
+	if wf != nil {
+		routerDeps.Workflow = wf
 	}
 	handler := router.New(routerDeps)
 
@@ -404,22 +475,55 @@ func requireLoopback(a netip.Addr) error {
 }
 
 type serverOwnEndpoints struct {
-	listen netip.AddrPort
+	listen     netip.AddrPort
+	webOrigins []string
 }
 
 func (s serverOwnEndpoints) Snapshot(context.Context) (outbound.OwnEndpointSnapshot, error) {
 	if !s.listen.IsValid() {
 		return outbound.OwnEndpointSnapshot{}, nil
 	}
+	eps := []outbound.OwnEndpoint{{
+		Addr:  s.listen.Addr().Unmap(),
+		Port:  s.listen.Port(),
+		Label: "api",
+	}}
+	for _, raw := range s.webOrigins {
+		u, err := url.Parse(strings.TrimSpace(raw))
+		if err != nil || u.Host == "" {
+			continue
+		}
+		host := strings.ToLower(u.Hostname())
+		portNum := uint16(80)
+		if u.Scheme == "https" {
+			portNum = 443
+		}
+		if p := u.Port(); p != "" {
+			n, pErr := strconv.ParseUint(p, 10, 16)
+			if pErr != nil || n == 0 {
+				continue
+			}
+			portNum = uint16(n)
+		}
+		switch host {
+		case "localhost":
+			eps = append(eps,
+				outbound.OwnEndpoint{Addr: netip.MustParseAddr("127.0.0.1"), Port: portNum, Label: "web"},
+				outbound.OwnEndpoint{Addr: netip.MustParseAddr("::1"), Port: portNum, Label: "web"},
+			)
+		default:
+			if addr, aErr := netip.ParseAddr(host); aErr == nil {
+				eps = append(eps, outbound.OwnEndpoint{Addr: addr.Unmap(), Port: portNum, Label: "web"})
+			}
+		}
+	}
 	return outbound.OwnEndpointSnapshot{
-		// The server knows its own listener. Other application endpoints
-		// must be registered before this inventory can authorize lab traffic.
-		Complete: false,
-		Endpoints: []outbound.OwnEndpoint{{
-			Addr:  s.listen.Addr().Unmap(),
-			Port:  s.listen.Port(),
-			Label: "api",
-		}},
+		// The API listener and the web origins are not the whole application:
+		// the database and the worker are not enumerated here. Reporting this
+		// partial set complete would let the address policy authorize an
+		// address owned by the rest of the application (D-54, fail closed).
+		Complete:  false,
+		Endpoints: eps,
 	}, nil
 }
 

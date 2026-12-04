@@ -106,6 +106,9 @@ func (s *Service) RegisterProgram(ctx context.Context, p inbound.Principal, in R
 		return s.d.Audit.Require(txCtx, ev)
 	})
 	if err != nil {
+		if errors.Is(err, outbound.ErrUniqueViolation) {
+			return RegisterProgramResult{}, inbound.ErrConflictState
+		}
 		return RegisterProgramResult{}, err
 	}
 	return RegisterProgramResult{ProgramID: progID, RulesVersionID: rulesID}, nil
@@ -246,7 +249,7 @@ func (s *Service) PublishScopeVersion(ctx context.Context, p inbound.Principal, 
 				_, _ = h.Write([]byte("refused:" + r.Value + "\n"))
 				continue
 			}
-			return PublishScopeResult{}, rErr
+			return PublishScopeResult{}, &inbound.ValidationError{Fields: []inbound.FieldError{{Field: "rules", Code: "invalid"}}}
 		}
 		rec := outbound.ScopeRuleRecord{
 			ID:             s.d.NewID(),

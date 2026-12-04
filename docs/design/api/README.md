@@ -17,7 +17,7 @@ Status: design proposal for owner review. **No route, handler, service, reposito
 
 ## Summary
 
-- 121 endpoints in OpenAPI across 15 domains, 143 schemas, 3 deferred endpoints (not in OpenAPI), 9 internal worker use cases that are never routes.
+- 124 endpoints in OpenAPI across 15 domains, 147 schemas, 3 deferred endpoints (not in OpenAPI), 9 internal worker use cases that are never routes.
 - Route classes: public pre-session (5), authenticated read (53), authenticated state change (47), state change that consumes a re-authentication grant (13). Counts by domain are in the inventory, counts by scope class in `endpoint-classification.md`.
 - Authentication is the server-side session only. No API token exists (D-60). The human is the only actor. AI, the worker and tools cannot reach the API (API-17).
 - Every non-GET route needs the CSRF token and an allow-listed Origin. Every state-changing route has exactly one audit event.

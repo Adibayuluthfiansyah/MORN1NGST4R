@@ -82,3 +82,10 @@ var ErrSubdomainImportDenied = errors.New("inventory: subdomain import is outsid
 type SubdomainImportScope interface {
 	CheckSubdomainImportScope(ctx context.Context, userID, programID, assessmentID, root string) error
 }
+
+// InventorySourceReader reads a prepared, program-scoped offline inventory
+// snapshot from an operator-configured location. It never discovers hosts and
+// never contacts a target. available is false when no source is prepared.
+type InventorySourceReader interface {
+	ReadProgramInventory(ctx context.Context, programID string) (content string, available bool, err error)
+}

@@ -101,6 +101,7 @@ The Go server reads only the process environment. It does not read `.env` files.
 | `MORNINGSTAR_HTTP_ALLOWED_ORIGINS` | `http://127.0.0.1:3000,http://localhost:3000` | Exact `scheme://host:port` list of the web UI. Loopback `http` origins only. A state-changing request must send an Origin from this list |
 | `MORNINGSTAR_EVIDENCE_DIR` | `$XDG_DATA_HOME/morningstar/evidence` | Absolute, clean directory of the evidence files. Created with mode 0700. A symlink, a directory of another user and one open to the group or others are refused |
 | `MORNINGSTAR_EVIDENCE_MAX_BYTES` | `8388608` (8 MiB, the provisional MVP limit, approved by the owner on 2026-11-18) | Largest artifact that is stored or served, from 1 to 67108864. An artifact is held in memory while it is redacted and while it is served |
+| `MORNINGSTAR_INVENTORY_SOURCE_DIR` | unset (no source) | Absolute, clean directory of prepared offline inventory snapshots, one `<programId>.txt`, one host per line. The server only reads it; it never discovers or probes a target. A missing or unreadable file is reported as "not prepared" |
 | `MORNINGSTAR_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `MORNINGSTAR_LOG_FORMAT` | `json` | `json` or `text` |
 | `MORNINGSTAR_API_ORIGIN` (web) | `http://127.0.0.1:8080` | Loopback `http` origin with a port. Read by `next.config.ts` at `next build` or `next dev` start |

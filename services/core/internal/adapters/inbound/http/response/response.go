@@ -15,6 +15,7 @@ import (
 const (
 	CodeHostDenied           = "host_denied"
 	CodeNotFound             = "not_found"
+	CodeForbidden            = "forbidden"
 	CodeMethodNotAllowed     = "method_not_allowed"
 	CodeInternal             = "internal_error"
 	CodeInvalidRequest       = "invalid_request"
@@ -50,6 +51,7 @@ const (
 var messages = map[string]string{
 	CodeHostDenied:           "The Host header is not allowed.",
 	CodeNotFound:             "The resource does not exist or is not visible to this session.",
+	CodeForbidden:            "This action is not allowed for the current assessment.",
 	CodeMethodNotAllowed:     "The method is not allowed for this resource.",
 	CodeInternal:             "An unexpected failure. Nothing internal is exposed.",
 	CodeInvalidRequest:       "The request could not be parsed or a header is malformed.",

@@ -395,21 +395,26 @@ func (s *Service) RecordValidation(ctx context.Context, in RecordValidationInput
 		if err := s.Store.InsertValidationRecord(txCtx, rec); err != nil {
 			return err
 		}
-		for _, evID := range in.EvidenceIDs {
-			if strings.TrimSpace(evID) == "" {
-				continue
-			}
-			if err := s.Store.LinkEvidence(txCtx, finding.EvidenceLink{
-				FindingID:      f.ID,
-				EvidenceID:     evID,
-				ProgramID:      f.ProgramID,
-				Relation:       finding.RelationReproduction,
-				ValidationID:   rec.ID,
-				LinkedByKind:   in.ActorKind,
-				LinkedByUserID: in.ActorUserID,
-				LinkedAt:       now,
-			}); err != nil {
-				return err
+		// A recommendation is never an authoritative review basis, so it must
+		// not consume an evidence link (mirrors the stored-marker path). The
+		// same evidence stays free for a later human validation (D-75).
+		if !isRec {
+			for _, evID := range in.EvidenceIDs {
+				if strings.TrimSpace(evID) == "" {
+					continue
+				}
+				if err := s.Store.LinkEvidence(txCtx, finding.EvidenceLink{
+					FindingID:      f.ID,
+					EvidenceID:     evID,
+					ProgramID:      f.ProgramID,
+					Relation:       finding.RelationReproduction,
+					ValidationID:   rec.ID,
+					LinkedByKind:   in.ActorKind,
+					LinkedByUserID: in.ActorUserID,
+					LinkedAt:       now,
+				}); err != nil {
+					return err
+				}
 			}
 		}
 		return s.requireAudit(txCtx, who, "finding.validation_recorded", in.RequestID, f, map[string]any{
@@ -510,9 +515,16 @@ func (s *Service) Verify(ctx context.Context, in VerifyInput) (finding.Finding, 
 			_ = s.recordDenied(ctx, who, "finding.verified", "invalid_transition", in.RequestID, f, f.ID)
 			return err
 		}
-		if _, err := s.Store.GetValidationRecord(txCtx, f.ID, in.ValidationID); err != nil {
+		rec, err := s.Store.GetValidationRecord(txCtx, f.ID, in.ValidationID)
+		if err != nil {
 			_ = s.recordDenied(ctx, who, "finding.verified", "validation_not_found", in.RequestID, f, f.ID)
 			return err
+		}
+		// A recommendation (including a legacy record that linked evidence) is
+		// never an authoritative verification basis (D-09, D-75).
+		if rec.IsRecommendation {
+			_ = s.recordDenied(ctx, who, "finding.verified", "validation_is_recommendation", in.RequestID, f, f.ID)
+			return finding.ErrValidationRequired
 		}
 		links, err := s.Store.ListEvidenceLinks(txCtx, f.ID)
 		if err != nil {
@@ -629,6 +641,12 @@ func (s *Service) authorizeVerification(ctx context.Context, in VerifyInput) err
 		return err
 	}
 	return s.Reauth.Consume(ctx, in.Principal, inbound.ReauthUse{GrantID: in.ReauthGrantID, Purpose: identity.PurposeVerification, SubjectHash: subject})
+}
+
+// ReportStatus returns the finding's report status derived from the stored
+// report items (M14). Callers must not fabricate it.
+func (s *Service) ReportStatus(ctx context.Context, findingID string) (finding.ReportStatus, error) {
+	return s.Store.DerivedReportStatus(ctx, findingID)
 }
 
 // ListVerifiedForReport exposes the M22 -> M14 read contract returning only

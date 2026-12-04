@@ -1,0 +1,7 @@
+# Demo fixture for the Recon step. Upload it against root domain app.example.test.
+# Expected preview: 2 valid, 1 duplicate, 2 rejected lines.
+api.app.example.test
+www.app.example.test
+API.app.example.test
+http://not-a-host
+outside.example.test

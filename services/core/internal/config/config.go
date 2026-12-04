@@ -41,6 +41,7 @@ const (
 	envStateDir       = "MORNINGSTAR_STATE_DIR"
 	envEvidenceDir    = "MORNINGSTAR_EVIDENCE_DIR"
 	envEvidenceMax    = "MORNINGSTAR_EVIDENCE_MAX_BYTES"
+	envInventorySrc   = "MORNINGSTAR_INVENTORY_SOURCE_DIR"
 
 	// envWebAPIOrigin is a web-only setting and envScriptPGBase belongs to the
 	// cluster script. See Load.
@@ -58,6 +59,10 @@ type Config struct {
 	State    State
 	Evidence Evidence
 	Auth     Auth
+	// InventorySourceDir is an optional absolute directory holding prepared,
+	// per-program offline inventory snapshots (<programId>.txt). Empty means no
+	// source is configured. The server only reads it; it never writes there.
+	InventorySourceDir string
 }
 
 // Auth locates the memory-backed directory of the bootstrap secret (D-68). It is
@@ -134,7 +139,7 @@ func Load(environ []string) (Config, error) {
 			continue
 		}
 		switch key {
-		case envHTTPListen, envAllowedHosts, envAllowedOrigins, envLogLevel, envLogFormat, envDBSocketDir, envStateDir, envEvidenceDir, envEvidenceMax:
+		case envHTTPListen, envAllowedHosts, envAllowedOrigins, envLogLevel, envLogFormat, envDBSocketDir, envStateDir, envEvidenceDir, envEvidenceMax, envInventorySrc:
 			values[key] = value
 		case envWebAPIOrigin, envScriptPGBase:
 			// Owned and validated by apps/web (next.config.ts) and by
@@ -257,6 +262,15 @@ func Load(environ []string) (Config, error) {
 		} else {
 			cfg.Evidence.MaxBytes = n
 		}
+	}
+	// The inventory source directory is optional. When set it must be an
+	// absolute, clean path; the adapter checks existence per program.
+	if raw := values[envInventorySrc]; raw != "" {
+		dir, err := parseDir(raw, 200)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", envInventorySrc, err))
+		}
+		cfg.InventorySourceDir = dir
 	}
 
 	if len(errs) > 0 {
